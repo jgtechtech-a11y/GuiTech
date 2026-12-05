@@ -87,7 +87,8 @@ public class DriverBackupTests
     {
         long mb = 350L * 1024 * 1024;
         Assert.Equal("350 MB", new DriverManager.DriverBackup("x", DateTime.Now, 10, mb).SizeText);
-        Assert.Equal("1,5 GB", new DriverManager.DriverBackup("x", DateTime.Now, 10,
+        // O tamanho acompanha a cultura da máquina (pt-BR usa vírgula; o CI em inglês usa ponto).
+        Assert.Equal((1.5).ToString("0.0") + " GB", new DriverManager.DriverBackup("x", DateTime.Now, 10,
             (long)(1.5 * 1024 * 1024 * 1024)).SizeText);
         Assert.Equal("1 driver", new DriverManager.DriverBackup("x", DateTime.Now, 1, 2048).DriversText);
     }
