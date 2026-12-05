@@ -10,6 +10,9 @@ public sealed record BenchRun(DateTime Date, double? Multi, double? Single, bool
 /// <summary>Resultado dos benchmarks de jogo (Test = "gpu", "sim" ou "mem"). Score é usado para a barra do histórico.</summary>
 public sealed record BenchRecord(DateTime Date, string Test, double Score, string Summary);
 
+/// <summary>Nota do PC guardada a cada verificação, para comparar antes → depois.</summary>
+public sealed record PcScoreRecord(DateTime Date, int Score);
+
 /// <summary>Programa extra que abre antes do jogo (ex.: ferramenta de comando/monitoramento) e pode fechar junto com ele.</summary>
 public sealed class HelperProgram
 {
@@ -89,6 +92,15 @@ public sealed class AppSettings
     public List<BenchRun> BenchRuns { get; set; } = new();
     public List<BenchRecord> BenchRecords { get; set; } = new();
 
+    /// <summary>Histórico da nota do PC (mais recente por último; guarda os últimos 40).</summary>
+    public List<PcScoreRecord> PcScoreHistory { get; set; } = new();
+
+    // Custo de luz estimado (Visão geral)
+    /// <summary>Horas de uso por dia usadas na estimativa de energia.</summary>
+    public double EnergyHoursPerDay { get; set; } = PowerCost.DefaultHours;
+    /// <summary>Tarifa em R$/kWh usada na estimativa de energia.</summary>
+    public double EnergyTariff { get; set; } = PowerCost.DefaultTariff;
+
     // Gui_Tech OTIMIZA: valores originais dos ajustes do Windows antes da primeira alteração ("<ausente>" = não existia)
     public Dictionary<string, string?> TweakBackup { get; set; } = new();
     /// <summary>ComDB original (reservas de números COM) antes da primeira "liberação".</summary>
@@ -104,6 +116,15 @@ public sealed class AppSettings
 
     // Aparência
     public bool LightTheme { get; set; }
+
+    /// <summary>Imagem de fundo escolhida pelo usuário (cópia em %APPDATA%\GuiTech). Vazio = fundo sólido.</summary>
+    public string? BackgroundImage { get; set; }
+
+    /// <summary>Quanto a imagem aparece: 0 (quase sólido) a 100 (bem aparente).</summary>
+    public double BackgroundStrength { get; set; } = 45;
+
+    /// <summary>Desfoque suave da imagem de fundo (melhora a leitura do texto).</summary>
+    public bool BackgroundBlur { get; set; }
 
     /// <summary>Iniciar junto com o Windows, minimizado na bandeja (espelhado na chave Run do Windows).</summary>
     public bool StartWithWindows { get; set; }

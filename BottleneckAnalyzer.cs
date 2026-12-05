@@ -70,6 +70,17 @@ public static class BottleneckAnalyzer
         _ => "Nada no limite"
     };
 
+    /// <summary>Nome curto do limitador para caber no overlay (ex.: "GPU", "CPU", "VRAM").</summary>
+    public static string Short(Limiter l) => l switch
+    {
+        Limiter.Gpu => "GPU",
+        Limiter.Cpu => "CPU",
+        Limiter.Vram => "VRAM",
+        Limiter.Ram => "RAM",
+        Limiter.Thermal => "temperatura",
+        _ => "nada",
+    };
+
     public static string Advice(Limiter l) => l switch
     {
         Limiter.Gpu => "Normal em jogos pesados: a placa de vídeo está sendo bem aproveitada. Para mais FPS, reduza " +

@@ -118,6 +118,13 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
+            <!-- ===== Fundo: imagem opcional + véu do tema (fica atrás de todo o conteúdo) ===== -->
+            <Grid x:Name="BgLayer" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" ClipToBounds="True"
+                  IsHitTestVisible="False">
+                <Image x:Name="BgImage" Stretch="UniformToFill" Margin="-28" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Border x:Name="BgScrim" Background="{DynamicResource Bg}"/>
+            </Grid>
+
             <!-- ===== Barra de título (marca + página atual + botões da janela) ===== -->
             <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Margin="30,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center">
                 <Image x:Name="TitleLogo" Source="Assets/logo.png" Width="22" Height="22" Margin="0,0,12,0" VerticalAlignment="Center"
@@ -196,6 +203,12 @@
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE9D9;" FontFamily="{StaticResource Icons}" FontSize="14" Width="28" VerticalAlignment="Center"/>
                                     <TextBlock Text="Sensores" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavAppearance" Style="{StaticResource NavItem}" Tag="PageAppearance" Checked="Nav_Checked">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE771;" FontFamily="{StaticResource Icons}" FontSize="14" Width="28" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Aparência" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="NavGpu" Style="{StaticResource NavItem}" Tag="PageGpu" Checked="Nav_Checked">
@@ -411,6 +424,41 @@
                                     <TextBlock Text="RESULTADO DA VERIFICAÇÃO" Style="{StaticResource Label}"/>
                                     <TextBlock x:Name="PcCheckSummary" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}" FontSize="12"/>
                                 </Grid>
+
+                                <!-- Nota do PC: média das peças, calculada com o que foi medido -->
+                                <Border x:Name="PcScoreRow" Background="{DynamicResource Hover}" CornerRadius="14"
+                                        Padding="16,12" Margin="0,0,0,12" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <Grid>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock x:Name="PcScoreValue" Text="—" FontFamily="{StaticResource Mono}"
+                                                           FontSize="34" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="PcScoreVerdict" Foreground="{DynamicResource Muted}"
+                                                           VerticalAlignment="Bottom" Margin="6,0,0,5"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="PcScoreDelta" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Muted}" FontSize="11"/>
+                                        </Grid>
+                                        <ItemsControl x:Name="PcScoreParts" Margin="0,8,0,0">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{DynamicResource Card}" CornerRadius="8" Padding="9,4"
+                                                            Margin="0,0,8,6" ToolTip="{Binding Detail}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Name}" FontSize="11"
+                                                                       Foreground="{DynamicResource Muted}" Margin="0,0,6,0"/>
+                                                            <TextBlock Text="{Binding Score}" FontFamily="{StaticResource Mono}"
+                                                                       FontSize="11" FontWeight="SemiBold"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
                                 <ItemsControl x:Name="PcCheckList">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -449,6 +497,43 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+
+                                <!-- Por que travou: eventos graves dos últimos 30 dias -->
+                                <Border x:Name="CrashPanel" Margin="0,14,0,0" Padding="0,12,0,0"
+                                        BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock Text="POR QUE TRAVOU · ÚLTIMOS 30 DIAS" Style="{StaticResource Label}"/>
+                                        <TextBlock x:Name="CrashSummary" Foreground="{DynamicResource Muted}" FontSize="12"
+                                                   TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                        <TextBlock x:Name="CrashEmpty" Text="Nada encontrado — este PC não registrou travamentos no período."
+                                                   Foreground="{DynamicResource Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                        <ItemsControl x:Name="CrashList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="150"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding WhenText}" FontFamily="{StaticResource Mono}"
+                                                                           FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                                                <TextBlock Text="{Binding KindText}" FontSize="10" FontWeight="Bold"
+                                                                           TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1">
+                                                                <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap"/>
+                                                                <TextBlock Text="{Binding Advice}" FontSize="11" Foreground="{DynamicResource Muted}"
+                                                                           TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
 
                                 <Grid Margin="0,12,0,0">
                                     <Grid.ColumnDefinitions>
@@ -596,6 +681,35 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+
+                                <!-- Custo de luz estimado: só CPU+GPU, com horas/dia e tarifa editáveis -->
+                                <Border Background="{DynamicResource Hover}" CornerRadius="12" Padding="14,9" Margin="0,10,0,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="CUSTO DE LUZ" Style="{StaticResource Label}" Margin="0,0,10,0"/>
+                                            <TextBlock x:Name="DashEnergyNow" FontFamily="{StaticResource Mono}" FontSize="12"
+                                                       Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <TextBlock x:Name="DashEnergyCost" FontFamily="{StaticResource Mono}" FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                            <TextBox x:Name="EnergyHours" Width="44" Height="24" Padding="4,2" FontSize="11"
+                                                     TextAlignment="Center" VerticalContentAlignment="Center"
+                                                     LostFocus="EnergyInput_LostFocus" ToolTip="Horas de uso por dia"/>
+                                            <TextBlock Text="h/dia · R$" FontSize="11" Foreground="{DynamicResource Muted}"
+                                                       VerticalAlignment="Center" Margin="5,0,5,0"/>
+                                            <TextBox x:Name="EnergyTariff" Width="52" Height="24" Padding="4,2" FontSize="11"
+                                                     TextAlignment="Center" VerticalContentAlignment="Center"
+                                                     LostFocus="EnergyInput_LostFocus" ToolTip="Tarifa em R$ por kWh"/>
+                                            <TextBlock Text="/kWh" FontSize="11" Foreground="{DynamicResource Muted}"
+                                                       VerticalAlignment="Center" Margin="5,0,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
 
@@ -675,6 +789,12 @@
                                             Margin="0,12,0,0" Click="DashOptimize_Click"/>
                                     <StackPanel>
                                         <TextBlock Text="Saúde do PC" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <TextBlock x:Name="DashPcScore" Text="—" FontFamily="{StaticResource Mono}"
+                                                       FontSize="30" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="DashPcScoreSub" Foreground="{DynamicResource Muted}" FontSize="11"
+                                                       VerticalAlignment="Bottom" Margin="8,0,0,5"/>
+                                        </StackPanel>
                                         <ItemsControl x:Name="DashHealth">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -918,7 +1038,7 @@
                         <Grid Margin="0,0,0,24">
                             <StackPanel Margin="0,0,190,0">
                                 <TextBlock Text="Central de drivers" Style="{StaticResource H1}"/>
-                                <TextBlock Text="Inventário, atualização pelo Windows Update e links oficiais do fabricante · drivers de vídeo você escolhe na página do fabricante" Style="{StaticResource Sub}" TextWrapping="Wrap"/>
+                                <TextBlock Text="Inventário, atualização pelo Windows Update, backup e restauração dos drivers instalados · drivers de vídeo você escolhe na página do fabricante" Style="{StaticResource Sub}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
                                 <Button x:Name="BtnDrvScan" Style="{StaticResource OutlineButton}" Content="Verificar tudo" Padding="18,8"
@@ -1017,17 +1137,51 @@
 
                         <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="BACKUP DOS DRIVERS" Style="{StaticResource Label}"/>
-                                <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
-                                           Text="Exporta todos os drivers de terceiros para Documentos\GuiTech-Drivers. Útil antes de formatar ou de trocar um driver."/>
+                                <TextBlock Text="BACKUP E RESTAURAÇÃO DOS DRIVERS" Style="{StaticResource Label}"/>
+                                <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12"
+                                           Text="Salva no PC os drivers de fabricante instalados agora (vídeo, rede, áudio, chipset, USB…) com a lista dos dispositivos. Os drivers da Microsoft já vêm no Windows e não precisam de backup. Depois de formatar, restaure a pasta e reinicie: o Windows reinstala os pacotes."/>
                                 <WrapPanel Margin="0,12,0,0">
-                                    <Button x:Name="BtnDrvBackup" Style="{StaticResource OutlineButton}" Content="Fazer backup" Padding="18,8" Margin="0,0,10,0"
+                                    <Button x:Name="BtnDrvBackup" Style="{StaticResource PrimaryButton}" Content="Fazer backup" Padding="18,8" Margin="0,0,10,8"
                                             Click="BtnDrvBackup_Click"/>
-                                    <Button x:Name="BtnDrvRestore" Style="{StaticResource OutlineButton}" Content="Criar ponto de restauração" Padding="18,8"
+                                    <Button x:Name="BtnDrvRestorePick" Style="{StaticResource OutlineButton}" Content="Restaurar de uma pasta…" Padding="18,8" Margin="0,0,10,8"
+                                            Click="BtnDrvRestorePick_Click"/>
+                                    <Button x:Name="BtnDrvBackupCheck" Style="{StaticResource OutlineButton}" Content="Conferir backup…" Padding="18,8" Margin="0,0,10,8"
+                                            Click="BtnDrvBackupCheck_Click"/>
+                                    <Button x:Name="BtnDrvRestore" Style="{StaticResource OutlineButton}" Content="Criar ponto de restauração" Padding="18,8" Margin="0,0,10,8"
                                             Click="BtnDrvRestore_Click"/>
                                 </WrapPanel>
-                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,10,0,0"
-                                           Text="Crie o ponto de restauração antes de instalar o driver baixado no site do fabricante: se algo der errado, dá para voltar pelo próprio Windows."/>
+                                <TextBlock x:Name="DrvBackupHint" Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="DrvBackupsTitle" Text="BACKUPS NESTE PC" Style="{StaticResource Label}"
+                                           Margin="0,16,0,0" Visibility="Collapsed"/>
+                                <ItemsControl x:Name="DrvBackupList" Margin="0,8,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding WhenText}" FontWeight="SemiBold"/>
+                                                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="11">
+                                                        <Run Text="{Binding DriversText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding SizeText, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding Path}" Foreground="{DynamicResource Faint}" FontSize="10" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                                    <Button Style="{StaticResource OutlineButton}" Content="Abrir pasta" Padding="12,5" Margin="8,0,0,0"
+                                                            Click="BtnDrvBackupOpen_Click"/>
+                                                    <Button Style="{StaticResource OutlineButton}" Content="Conferir" Padding="12,5" Margin="8,0,0,0"
+                                                            Click="BtnDrvBackupCheckRow_Click"/>
+                                                    <Button Style="{StaticResource OutlineButton}" Content="Restaurar" Padding="12,5" Margin="8,0,0,0"
+                                                            Click="BtnDrvBackupRestore_Click"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
+                                           Text="O backup não guarda documentos nem programas. Copie a pasta para um pendrive ou para a nuvem antes de formatar. Restaurar instala os pacotes exportados; o ponto de restauração desfaz alterações do Windows se algo der errado."/>
                             </StackPanel>
                         </Border>
 
@@ -3555,6 +3709,92 @@
                         </DockPanel>
                     </Border>
                 </Grid>
+
+                <!-- ===== APARÊNCIA ===== -->
+                <ScrollViewer x:Name="PageAppearance" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="32,24,32,24">
+                        <TextBlock Text="Aparência" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource Sub}"
+                                   Text="Deixe o Gui_Tech com a sua cara: uma imagem de fundo atrás dos painéis, com véu e transparência para o texto continuar legível."/>
+
+                        <Border Style="{StaticResource CardBorder}" Margin="0,20,0,12">
+                            <StackPanel>
+                                <TextBlock Text="IMAGEM DE FUNDO" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="BgStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="BtnBgChoose" Style="{StaticResource PrimaryButton}" Content="Escolher imagem…"
+                                            Padding="18,8" Margin="0,0,10,8" Click="BtnBgChoose_Click"/>
+                                    <Button x:Name="BtnBgRemove" Style="{StaticResource OutlineButton}" Content="Remover imagem"
+                                            Padding="18,8" Margin="0,0,10,8" Click="BtnBgRemove_Click" IsEnabled="False"/>
+                                </WrapPanel>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="INTENSIDADE DA IMAGEM" Style="{StaticResource Label}" Margin="0,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                    <Slider x:Name="BgStrength" Grid.Column="1" Minimum="0" Maximum="100" Value="45"
+                                            IsSnapToTickEnabled="True" TickFrequency="5" Margin="14,0"
+                                            PreviewMouseWheel="Slider_PreviewMouseWheel" ValueChanged="BgStrength_Changed"/>
+                                    <TextBlock x:Name="BgStrengthText" Grid.Column="2" FontFamily="{StaticResource Mono}"
+                                               Foreground="{DynamicResource Muted}" VerticalAlignment="Center"
+                                               MinWidth="44" TextAlignment="Right"/>
+                                </Grid>
+                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
+                                           Text="0 deixa a imagem quase imperceptível; 100 deixa bem aparente. O padrão é o equilíbrio que mantém a leitura confortável."/>
+
+                                <CheckBox x:Name="BgBlurCheck" Content="Desfocar a imagem (melhora a leitura do texto)"
+                                          Margin="0,12,0,0" Checked="BgBlur_Changed" Unchecked="BgBlur_Changed"/>
+
+                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,10,0,0"
+                                           Text="JPG, PNG, BMP ou GIF. A imagem é copiada para %APPDATA%\GuiTech, então pode apagar o arquivo original. No tema claro o véu é branco e um pouco mais forte."/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <TextBlock Text="PRÉVIA" Style="{StaticResource Label}"/>
+                                <Border Height="240" CornerRadius="12" ClipToBounds="True"
+                                        BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                    <Grid>
+                                        <Image x:Name="BgPreviewImage" Stretch="UniformToFill" Margin="-18"
+                                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <Border x:Name="BgPreviewScrim" Background="{DynamicResource Bg}"/>
+                                        <TextBlock x:Name="BgPreviewEmpty" Text="Escolha uma imagem para ver a prévia."
+                                                   Foreground="{DynamicResource Faint}" FontSize="12"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Grid Margin="16">
+                                            <Border Background="{DynamicResource Panel}" CornerRadius="12" Width="200"
+                                                    HorizontalAlignment="Left" Padding="14">
+                                                <StackPanel>
+                                                    <TextBlock Text="Gui_Tech" FontWeight="SemiBold" FontSize="12"/>
+                                                    <TextBlock Text="Menu lateral" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,2,0,0"/>
+                                                    <Border Height="1" Background="{DynamicResource Line}" Margin="0,10"/>
+                                                    <TextBlock Text="Visão geral" FontSize="11"/>
+                                                    <TextBlock Text="Sensores" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0"/>
+                                                    <TextBlock Text="Aparência" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Style="{StaticResource CardBorder}" Width="330" Padding="14"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                                                <StackPanel>
+                                                    <TextBlock Text="CARTÃO" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                                    <TextBlock Text="O texto fica sobre a superfície translúcida, não direto na imagem."
+                                                               TextWrapping="Wrap" FontSize="12"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Text="A prévia usa a mesma imagem, o mesmo véu e as mesmas superfícies translúcidas do programa."/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
         </Grid>
     </Border>

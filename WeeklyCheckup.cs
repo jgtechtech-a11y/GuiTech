@@ -129,6 +129,8 @@ $@"<?xml version=""1.0"" encoding=""UTF-16""?>
         sb.AppendLine($"Corrigir: {fix.Summary}");
         if (fix.FreedBytes > 0) sb.AppendLine($"          {fix.FreedBytes / (1024.0 * 1024.0):0.#} MB liberados");
         sb.AppendLine($"Depois:  {after.Summary}");
+        if (after.Score is { } score)
+            sb.AppendLine($"Nota:    {score.Overall}/100 · {score.Verdict}");
         sb.AppendLine();
         foreach (var item in after.Items)
             sb.AppendLine($"[{item.Badge,-12}] {item.Title} — {item.Detail}");

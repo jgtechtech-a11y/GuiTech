@@ -81,6 +81,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         ThemeManager.Apply(_settings.LightTheme);
+        InitAppearance();
         UpdateThemeButton();
         ShowPage("PageDash");
         SideVersion.Text = "v" + (System.Reflection.Assembly.GetEntryAssembly()?
@@ -97,6 +98,7 @@ public partial class MainWindow : Window
         InitBench();
         SnapshotUsb();
         RefreshDrives();
+        InitEnergyCost();
         TitlePage.Text = "Visão geral";
         UpdateDashboard();
         // Avisos automáticos de hardware (padrão: ligados).
@@ -136,6 +138,12 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            // Se o usuário fechar logo depois de mexer na intensidade, o atraso de gravação não pode perder o ajuste.
+            if (_bgSaveTimer.IsEnabled)
+            {
+                _bgSaveTimer.Stop();
+                try { _settings.Save(); } catch { }
+            }
             _timer.Stop(); _overlayTimer?.Stop();
             StopFan();
             _stress.Stop(); _burn.Stop(); _benchCts?.Cancel();
@@ -296,7 +304,7 @@ public partial class MainWindow : Window
 
     private void ShowPage(string name)
     {
-        foreach (var p in new FrameworkElement[] { PageDash, PageSystem, PageSensors, PageGpu, PageGames, PageBottleneck, PageOverlay, PageBench, PageOptimize, PageDebloat, PageOc, PageInteg, PageLauncher, PageDriver, PageStartup, PageApps, PageMakerPorts, PageMakerDrv, PageDisks, PageEnergy, PageNet, PageStress })
+        foreach (var p in new FrameworkElement[] { PageDash, PageSystem, PageSensors, PageAppearance, PageGpu, PageGames, PageBottleneck, PageOverlay, PageBench, PageOptimize, PageDebloat, PageOc, PageInteg, PageLauncher, PageDriver, PageStartup, PageApps, PageMakerPorts, PageMakerDrv, PageDisks, PageEnergy, PageNet, PageStress })
             p.Visibility = p.Name == name ? Visibility.Visible : Visibility.Collapsed;
     }
 

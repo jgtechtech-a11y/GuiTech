@@ -33,6 +33,11 @@ public sealed class PcCheckReport
     public List<PcCheckItem> Items { get; } = new();
     public long FreedBytes { get; set; }
 
+    /// <summary>Nota do PC (0–100) calculada com o que foi medido nesta verificação.</summary>
+    public PcScoreResult? Score { get; set; }
+    /// <summary>Travamentos/erros graves dos últimos 30 dias (tela azul, desligamento, disco).</summary>
+    public CrashReport? Crashes { get; set; }
+
     public int FixedCount => Items.Count(i => i.Level == PcCheckLevel.Fixed);
     public int WarningCount => Items.Count(i => i.Level == PcCheckLevel.Warning);
     public int SuggestionCount => Items.Count(i => i.Level == PcCheckLevel.Suggestion);
@@ -102,10 +107,22 @@ public static class PcCheck
 
     private const long Mb = 1024L * 1024L;
 
-    public static PcCheckReport Run(Action<string, double>? progress = null, bool includeFileSystem = true)
+    public static PcCheckReport Run(Action<string, double>? progress = null, bool includeFileSystem = true,
+                                    float? cpuTemp = null, float? gpuTemp = null)
     {
         var report = new PcCheckReport();
         void Step(double fraction, string text) => progress?.Invoke(text, fraction);
+
+        // Números medidos, usados no fim para a nota do PC.
+        double? memUsed = null;
+        long cacheBytes = 0;
+        bool diskKnown = false;
+        int diskAlerts = 0;
+        double? systemFree = null;
+        int problemDevices = 0;
+        int startupOn = 0, startupBroken = 0;
+        int backgroundApps = 0;
+        bool rebootPending = false;
 
         // 1) Memória: só informa; quem libera é o botão CORRIGIR.
         Step(0.04, "Conferindo a memória RAM…");
@@ -115,6 +132,7 @@ public static class PcCheck
             if (total > 0)
             {
                 double used = (double)(total - avail) / total;
+                memUsed = used;
                 if (used >= 0.75)
                 {
                     report.Items.Add(new PcCheckItem
@@ -151,6 +169,7 @@ public static class PcCheck
             SystemCleaner.Scan(targets);
             long bytes = targets.Sum(t => t.Bytes);
             int files = targets.Sum(t => t.Files);
+            cacheBytes = bytes;
 
             if (bytes >= 10 * Mb)
             {
@@ -187,6 +206,8 @@ public static class PcCheck
         {
             var disks = DiskHealth.Read();
             var alerts = disks.Where(d => d.IsAlert).ToList();
+            diskKnown = disks.Count > 0;
+            diskAlerts = alerts.Count;
             if (disks.Count == 0)
             {
                 report.Items.Add(new PcCheckItem { Level = PcCheckLevel.Ok, Title = "Saúde dos discos", Detail = "Este Windows não informou o S.M.A.R.T. dos discos." });
@@ -214,10 +235,13 @@ public static class PcCheck
         try
         {
             var full = new List<string>();
+            string? systemRoot = Path.GetPathRoot(Environment.SystemDirectory);
             foreach (var d in DriveInfo.GetDrives())
             {
                 if (d.DriveType != DriveType.Fixed || !d.IsReady || d.TotalSize <= 0) continue;
                 double free = (double)d.AvailableFreeSpace / d.TotalSize;
+                if (systemFree == null && string.Equals(d.Name, systemRoot, StringComparison.OrdinalIgnoreCase))
+                    systemFree = free;
                 if (free < 0.10)
                     full.Add($"{d.Name} com {d.AvailableFreeSpace / (double)(1024L * 1024L * 1024L):0.0} GB livres de " +
                              $"{d.TotalSize / (double)(1024L * 1024L * 1024L):0.0} GB ({free:P0})");
@@ -240,6 +264,7 @@ public static class PcCheck
         try
         {
             var problems = DriverManager.ProblemDevices();
+            problemDevices = problems.Count;
             if (problems.Count == 0)
                 report.Items.Add(new PcCheckItem { Level = PcCheckLevel.Ok, Title = "Dispositivos", Detail = "Todos os dispositivos estão com driver instalado." });
             else
@@ -263,6 +288,8 @@ public static class PcCheck
             var list = StartupManager.List();
             int on = list.Count(e => e.Enabled);
             int missing = list.Count(e => e.FileMissing);
+            startupOn = on;
+            startupBroken = missing;
             if (missing > 0)
                 report.Items.Add(new PcCheckItem
                 {
@@ -292,6 +319,7 @@ public static class PcCheck
         {
             var apps = Optimizer.ListApps();
             var background = apps.Where(a => a.IsBackground || a.IsIdle).ToList();
+            backgroundApps = background.Count;
             long memory = background.Sum(a => a.MemoryBytes);
             if (background.Count >= 4)
                 report.Items.Add(new PcCheckItem
@@ -326,17 +354,125 @@ public static class PcCheck
         try
         {
             if (RebootPending())
+            {
+                rebootPending = true;
                 report.Items.Add(new PcCheckItem
                 {
                     Level = PcCheckLevel.Suggestion,
                     Title = "Reinicie o PC",
                     Detail = "Há atualizações ou instalações esperando um reinício. Reiniciar conclui o serviço e evita lentidão.",
                 });
+            }
         }
         catch (Exception ex)
         {
             report.Items.Add(new PcCheckItem { Level = PcCheckLevel.Suggestion, Title = "Reinício pendente", Detail = "Não foi possível verificar: " + ex.Message });
         }
+
+        // 9) Por que o PC travou/desligou: registro de eventos e minidumps (só leitura).
+        Step(0.98, "Procurando telas azuis e desligamentos…");
+        try
+        {
+            var crashes = CrashHistory.Read(30);
+            report.Crashes = crashes;
+            if (crashes.Error != null)
+            {
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Suggestion,
+                    Title = "Histórico de travamentos",
+                    Detail = "Não foi possível ler o registro do Windows agora: " + crashes.Error,
+                });
+            }
+            else if (crashes.BlueScreens > 0)
+            {
+                var last = crashes.Last;
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Warning,
+                    Title = "Telas azuis recentes",
+                    Detail = $"{crashes.BlueScreens} tela(s) azul nos últimos 30 dias" +
+                             (last != null ? $" · último: {last.Summary}." : ".") +
+                             " Veja o cartão POR QUE TRAVOU abaixo.",
+                });
+            }
+            else if (crashes.Shutdowns > 0)
+            {
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Suggestion,
+                    Title = "Desligamentos inesperados",
+                    Detail = $"{crashes.Shutdowns} vez(es) nos últimos 30 dias. Pode ser energia, temperatura ou " +
+                             "travamento total — o cartão POR QUE TRAVOU mostra os detalhes.",
+                });
+            }
+            else if (crashes.DiskErrors > 0)
+            {
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Warning,
+                    Title = "Erros no disco",
+                    Detail = $"{crashes.DiskErrors} erro(s) nos últimos 30 dias. Faça backup e confira a saúde " +
+                             "S.M.A.R.T. na página Discos.",
+                });
+            }
+            else if (crashes.Whea > 0)
+            {
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Suggestion,
+                    Title = "Erros de hardware (WHEA)",
+                    Detail = $"{crashes.Whea} erro(s) nos últimos 30 dias. Tire o overclock/XMP e confira " +
+                             "temperatura e fonte — o cartão POR QUE TRAVOU mostra os detalhes.",
+                });
+            }
+            else if (crashes.GpuResets > 0)
+            {
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Suggestion,
+                    Title = "Driver de vídeo reiniciou",
+                    Detail = $"{crashes.GpuResets} vez(es) nos últimos 30 dias. Reinstale o driver da placa " +
+                             "e teste sem overclock — o cartão POR QUE TRAVOU mostra os detalhes.",
+                });
+            }
+            else
+            {
+                report.Items.Add(new PcCheckItem
+                {
+                    Level = PcCheckLevel.Ok,
+                    Title = "Travamentos e desligamentos",
+                    Detail = "Nenhuma tela azul, desligamento inesperado ou erro de disco nos últimos 30 dias.",
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            report.Items.Add(new PcCheckItem { Level = PcCheckLevel.Suggestion, Title = "Histórico de travamentos", Detail = "Não foi possível verificar: " + ex.Message });
+        }
+
+        // 10) Nota do PC: apenas com o que foi medido acima (nada novo é lido).
+        try
+        {
+            report.Score = PcScore.Evaluate(new PcScoreInput
+            {
+                MemoryUsed = memUsed,
+                CacheBytes = cacheBytes,
+                SystemFreeRatio = systemFree,
+                DiskHealthKnown = diskKnown,
+                DiskAlerts = diskAlerts,
+                ProblemDevices = problemDevices,
+                StartupEnabled = startupOn,
+                StartupBroken = startupBroken,
+                BackgroundApps = backgroundApps,
+                CpuTemp = cpuTemp,
+                GpuTemp = gpuTemp,
+                RebootPending = rebootPending,
+                Whea = report.Crashes?.Whea ?? 0,
+                GpuResets = report.Crashes?.GpuResets ?? 0,
+            });
+        }
+        catch { report.Score = null; }
 
         if (!SensorMonitor.IsElevated)
             report.Items.Add(new PcCheckItem

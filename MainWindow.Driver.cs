@@ -6,7 +6,7 @@ namespace GuiTech;
 
 /// <summary>
 /// Aba CENTRAL DE DRIVERS: inventário, NVIDIA/AMD (consulta de versão e link oficial), placa-mãe,
-/// Windows Update, backup e ponto de restauração. Nada é baixado automaticamente pelo app.
+/// Windows Update, backup/restauração de drivers e ponto de restauração. Nada é baixado automaticamente pelo app.
 /// </summary>
 public partial class MainWindow
 {
@@ -22,6 +22,7 @@ public partial class MainWindow
     {
         if (_drvInit) return;
         _drvInit = true;
+        RefreshDrvBackups();
         BtnDrvScan_Click(this, new RoutedEventArgs());
     }
 
@@ -37,6 +38,7 @@ public partial class MainWindow
         BtnDrvScan.IsEnabled = !busy;
         BtnDrvUpdate.IsEnabled = !busy;
         BtnDrvBackup.IsEnabled = !busy;
+        BtnDrvRestorePick.IsEnabled = !busy;
         BtnDrvRestore.IsEnabled = !busy;
         BtnDrvWuSearch.IsEnabled = !busy;
         BtnDrvWuInstall.IsEnabled = !busy && _drvWu.Count > 0;
@@ -414,18 +416,142 @@ public partial class MainWindow
         finally { DrvBusy(false); }
     }
 
+    private void RefreshDrvBackups()
+    {
+        var list = DriverManager.ListBackups();
+        DrvBackupList.ItemsSource = list;
+        DrvBackupsTitle.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (list.Count == 0)
+            DrvBackupHint.Text = $"Nenhum backup ainda. O primeiro vai para {DriverManager.BackupRoot}.";
+    }
+
     private async void BtnDrvBackup_Click(object sender, RoutedEventArgs e)
     {
         if (_drvBusy || !RequireAdmin()) return;
         DrvBusy(true);
+        DrvBackupHint.Text = "";
         try
         {
-            string r = await DriverManager.BackupAsync(
+            string folder = DriverManager.NewBackupFolder();
+            var (ok, message) = await DriverManager.BackupAsync(
+                folder,
                 t => Dispatcher.BeginInvoke(new Action(() => DrvSet(t, 0.5))),
                 CancellationToken.None);
-            DrvSet(r, 1);
+            DrvSet(message, ok ? 1 : 0);
+            DrvBackupHint.Text = ok
+                ? "Backup pronto. A pasta e o LEIA-ME com o passo a passo estão na lista abaixo — copie para um pendrive antes de formatar."
+                : message;
+            if (ok) RefreshDrvBackups();
         }
-        catch (Exception ex) { DrvSet("Falhou: " + ex.Message, 0); }
+        catch (Exception ex)
+        {
+            DrvSet("Falhou: " + ex.Message, 0);
+            DrvBackupHint.Text = "Falhou: " + ex.Message;
+        }
+        finally { DrvBusy(false); }
+    }
+
+    private async void BtnDrvRestorePick_Click(object sender, RoutedEventArgs e)
+    {
+        if (_drvBusy || !RequireAdmin()) return;
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Escolha a pasta do backup dos drivers",
+            Multiselect = false,
+        };
+        if (Directory.Exists(DriverManager.BackupRoot)) dlg.InitialDirectory = DriverManager.BackupRoot;
+        if (dlg.ShowDialog(this) != true) return;
+        await RestoreDriversAsync(dlg.FolderName);
+    }
+
+    private async void BtnDrvBackupRestore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_drvBusy || !RequireAdmin()) return;
+        if (sender is FrameworkElement { DataContext: DriverManager.DriverBackup backup })
+            await RestoreDriversAsync(backup.Path);
+    }
+
+    private void BtnDrvBackupOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DriverManager.DriverBackup backup })
+        {
+            try { Process.Start("explorer.exe", $"\"{backup.Path}\""); }
+            catch (Exception ex) { DrvSet("Não foi possível abrir a pasta: " + ex.Message); }
+        }
+    }
+
+    private async void BtnDrvBackupCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_drvBusy) return;
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Escolha a pasta do backup para conferir",
+            Multiselect = false,
+        };
+        if (Directory.Exists(DriverManager.BackupRoot)) dlg.InitialDirectory = DriverManager.BackupRoot;
+        if (dlg.ShowDialog(this) != true) return;
+        await CheckBackupAsync(dlg.FolderName);
+    }
+
+    private async void BtnDrvBackupCheckRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_drvBusy) return;
+        if (sender is FrameworkElement { DataContext: DriverManager.DriverBackup backup })
+            await CheckBackupAsync(backup.Path);
+    }
+
+    /// <summary>Conferência somente leitura: mostra o que a pasta tem e o que seria restaurado.</summary>
+    private async Task CheckBackupAsync(string folder)
+    {
+        DrvBusy(true);
+        try
+        {
+            var info = await Task.Run(() => DriverManager.InspectBackup(folder));
+            DrvBackupHint.Text = info.Headline;
+            MessageBox.Show(this, info.Report, "Conferir backup dos drivers",
+                            MessageBoxButton.OK, info.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex)
+        {
+            DrvSet("Falhou ao conferir o backup: " + ex.Message, 0);
+        }
+        finally { DrvBusy(false); }
+    }
+
+    private async Task RestoreDriversAsync(string folder)
+    {
+        var info = await Task.Run(() => DriverManager.InspectBackup(folder));
+        if (!info.Ok)
+        {
+            DrvBackupHint.Text = info.Headline;
+            MessageBox.Show(this, info.Report, "Backup não encontrado", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            $"Restaurar os drivers de:\n{info.Folder}\n\n{info.Headline}\n\n" +
+            "O Windows vai instalar todos os pacotes .inf dessa pasta e pode substituir drivers atuais. " +
+            "Recomendado criar um ponto de restauração antes.\n\nContinuar?",
+            "Restaurar drivers", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes) return;
+
+        DrvBusy(true);
+        DrvBackupHint.Text = "";
+        try
+        {
+            var result = await DriverManager.RestoreAsync(
+                folder,
+                t => Dispatcher.BeginInvoke(new Action(() => DrvSet(t, 0.5))),
+                CancellationToken.None);
+            DrvSet(result.Summary, result.Ok ? 1 : 0);
+            DrvBackupHint.Text = result.Summary;
+            try { DrvList.ItemsSource = await Task.Run(DriverManager.Inventory); } catch { }
+        }
+        catch (Exception ex)
+        {
+            DrvSet("Falhou: " + ex.Message, 0);
+            DrvBackupHint.Text = "Falhou: " + ex.Message;
+        }
         finally { DrvBusy(false); }
     }
 

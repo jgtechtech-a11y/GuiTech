@@ -1,4 +1,29 @@
-## Novidades da v0.25.18 · Gui_Tech
+## Novidades da v0.25.19 · Gui_Tech
+
+**Imagem de fundo (nova página Aparência)**
+- Em **Gui_Tech → Aparência** agora dá para usar uma foto ou arte atrás do programa, no estilo "painel de vidro": a imagem aparece atrás de toda a janela e os cartões e o menu ficam translúcidos, sem atrapalhar a leitura.
+- **Escolher imagem…** aceita JPG, PNG, BMP e GIF e copia o arquivo para `%APPDATA%\GuiTech` — pode apagar o original depois.
+- **Intensidade** ajusta o quanto a imagem aparece (de quase imperceptível a bem aparente) e **Desfocar** suaviza a foto atrás do texto. A prévia mostra o resultado antes de sair da página.
+- Funciona no tema escuro e no claro; no claro o véu é branco e um pouco mais forte. **Remover imagem** volta ao fundo sólido de sempre, e sem imagem o programa fica exatamente como era.
+
+**Backup e restauração dos drivers**
+- Na **Central de drivers**, o cartão **BACKUP E RESTAURAÇÃO DOS DRIVERS** exporta os drivers de terceiros instalados para `Documentos\GuiTech-Drivers\<data>`, com manifesto (`backup-info.json`) e um LEIA-ME explicando como restaurar.
+- **Restaurar** instala os pacotes com `pnputil`, mostra o progresso e conta quantos pacotes eram novos; nada é reiniciado sozinho.
+- **Conferir backup** (somente leitura) abre uma pasta e diz quantos pacotes `.inf` existem, o tamanho, a data e o computador do backup, avisando se o manifesto não bate com a pasta — sem instalar nada. O botão **Restaurar** mostra essa conferência antes de pedir confirmação.
+- Substitui o antigo backup pré-formatação: o backup fica em pasta comum, pode ser copiado para um pendrive e restaurado em outro PC.
+
+**Nota do PC, travamentos e custo de luz**
+- O **VERIFICAR PC** agora mostra a **nota do PC** (média das peças), com a nota de cada componente e a variação em relação à última verificação.
+- Novo bloco **POR QUE TRAVOU · ÚLTIMOS 30 DIAS**: lista os eventos graves do Windows (tela azul, desligamento inesperado, erro de driver) com o motivo e uma sugestão do que verificar.
+- **CUSTO DE LUZ** na Visão geral: estima o gasto em R$ por dia e por mês com CPU e GPU, usando horas de uso por dia e tarifa do kWh editáveis na hora.
+
+**Limitador no overlay**
+- O overlay de jogos passou a mostrar o **limitador** (o que está pesando: GPU, CPU, VRAM…) também em placas que não são NVIDIA, usando a mesma classificação de gargalo do programa.
+
+**Por dentro**
+- Novas classes `PcScore`, `CrashHistory`, `PowerCost`, `AppearanceRules` e `DriverManager.InspectBackup`.
+- 185 testes automáticos (`GuiTech.Tests`) passando antes da publicação.
+
 
 **Perfis de overclock salvos e aplicação automática ao abrir**
 - Agora é possível salvar combinações de clock/memória/energia como perfil com nome, aplicá-las com um clique e escolher um perfil para ser aplicado automaticamente sempre que o Gui_Tech for iniciado (útil para manter seu overclock favorito sem precisar configurar a cada abertura).
@@ -43,18 +68,6 @@
 
 **Por dentro**
 - Os testes automáticos (`GuiTech.Tests`) agora ficam dentro do repositório e rodam no build do GitHub: uma versão só é publicada se os 48 testes passarem.
-
-## Novidades da v0.25.15 · Gui_Tech
-
-**Aviso de hardware mais fácil de achar**
-- A caixa "Avisar quando a temperatura, o disco ou a bateria pedirem atenção" saiu do card do fim da página e agora fica no card **Saúde do PC**, no topo da Visão geral — visível sem precisar rolar.
-
-**Instalador**
-- A página que mostrava o texto do projeto original deu lugar a uma apresentação do Gui_Tech (o que o programa faz) com o resumo da licença MIT; o texto completo continua no LICENSE instalado junto.
-- No fim da instalação a opção agora se chama **"Executar o programa agora"**.
-
-**Por dentro**
-- Os testes automáticos (`GuiTech.Tests`) agora ficam dentro do repositório e rodam no build do GitHub: uma versão só é publicada se os 48 testes passam.
 
 ## Novidades da v0.25.14 · Gui_Tech
 
@@ -296,7 +309,3 @@
 - Enquanto o limite está ativo, um vigia a cada 3 s aumenta a velocidade da ventoinha se a placa passar do limite e alivia quando ela esfria. Em calor extremo, devolve ao driver.
 - VOLTAR AO AUTOMÁTICO restaura a curva de fábrica. Ao fechar o programa a ventoinha também volta sozinha ao controle do driver; o limite escolhido fica salvo para a próxima abertura.
 - Requer placa AMD com driver recente (RDNA em diante). Em NVIDIA (ou sem suporte no driver) o seletor fica desativado, porque a curva não é exposta por uma API pública.
-
----
-
-## Novidades da v0.23.1 · Gui_Tech

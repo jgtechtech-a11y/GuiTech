@@ -107,7 +107,15 @@ public partial class MainWindow
         if (show.Contains("gpu_fan"))
             gpu.Add(GpuRow(SensorType.Fan, "GPU Fan", true)?.RawValue is float rpm && rpm > 0 ? $"{rpm:0} RPM"
                   : GpuRow(SensorType.Control, "GPU Fan", true)?.RawValue is float pct ? $"fan {pct:0}%" : "fan —");
-        if (show.Contains("gpu_perfcap") && MainGpuPerfCap() is { Length: > 0 } cap) gpu.Add(cap);
+        if (show.Contains("gpu_perfcap"))
+        {
+            // NVIDIA informa o motivo oficial (PerfCap). Nas outras placas mostramos o limitador
+            // calculado pelos sensores — a mesma regra do painel de gargalo.
+            string cap = MainGpuPerfCap();
+            if (cap.Length > 0) gpu.Add(cap);
+            else if (s.GpuLoad != null || s.CpuTotal != null)
+                gpu.Add("limite: " + BottleneckAnalyzer.Short(s.Classify()));
+        }
         Line("GPU", gpu);
 
         var vram = new List<string>();

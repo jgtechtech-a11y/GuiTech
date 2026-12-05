@@ -32,8 +32,10 @@ public partial class MainWindow
 
         try
         {
+            float? cpuTemp = _monitor.CpuTemperature;
+            float? gpuTemp = MainGpuTemp();
             var report = await Task.Run(() => PcCheck.Run((text, fraction) =>
-                ((IProgress<(string, double)>)progress).Report((text, fraction))));
+                ((IProgress<(string, double)>)progress).Report((text, fraction)), cpuTemp: cpuTemp, gpuTemp: gpuTemp));
 
             PcCheckList.ItemsSource = report.Items;
             PcCheckSummary.Text = report.Summary;
@@ -41,6 +43,9 @@ public partial class MainWindow
                 (report.SuggestionCount > 0 || report.WarningCount > 0 ? " Clique em CORRIGIR para aplicar o que é seguro." : "");
             PcCheckProgress.ScaleX = 1;
             _pcLastReport = report;
+            var previous = SavePcScore(report);
+            ShowPcScore(report, previous);
+            ShowCrashes(report);
             PcCheckCard.BringIntoView();
         }
         catch (Exception ex)
@@ -99,10 +104,13 @@ public partial class MainWindow
             {
                 Send("Conferindo o resultado…", 0.56);
                 var applied = fix;
+                float? cpuT = _monitor.CpuTemperature;
+                float? gpuT = MainGpuTemp();
                 var report = await Task.Run(() =>
                 {
                     var r = PcCheck.Run(
-                        (text, fraction) => Send(text, 0.55 + fraction * 0.45), includeFileSystem: false);
+                        (text, fraction) => Send(text, 0.55 + fraction * 0.45), includeFileSystem: false,
+                        cpuTemp: cpuT, gpuTemp: gpuT);
                     // Marca CORRIGIDO o que realmente mudou, com o antes → depois medido.
                     PcCheck.ApplyFixResult(r, _pcLastReport, applied);
                     return r;
@@ -119,6 +127,9 @@ public partial class MainWindow
                     : "Não havia nada seguro para corrigir automaticamente agora.";
                 PcFixStatus.Text = BuildFixStatus(fix, report);
                 _pcLastReport = report;
+                var previous = SavePcScore(report);
+                ShowPcScore(report, previous);
+                ShowCrashes(report);
                 PcCheckCard.Visibility = Visibility.Visible;
             }
             catch (Exception ex)
@@ -138,6 +149,68 @@ public partial class MainWindow
         }
         catch { }
         _pcFixBusy = false;
+    }
+
+    /// <summary>Guarda a nota no histórico e devolve a nota anterior (para mostrar a diferença).</summary>
+    private int? SavePcScore(PcCheckReport report)
+    {
+        if (report.Score is not { } score) return null;
+        var history = _settings.PcScoreHistory;
+        int? previous = history.Count > 0 ? history[^1].Score : null;
+        history.Add(new PcScoreRecord(DateTime.Now, score.Overall));
+        if (history.Count > 40) history.RemoveRange(0, history.Count - 40);
+        try { _settings.Save(); } catch { }
+
+        if (PageDash.IsVisible)
+        {
+            _healthAt = DateTime.MinValue;
+            UpdateDashHealth();
+        }
+        return previous;
+    }
+
+    private void ShowPcScore(PcCheckReport report, int? previous)
+    {
+        if (report.Score is not { } score)
+        {
+            PcScoreRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PcScoreRow.Visibility = Visibility.Visible;
+        PcScoreValue.Text = score.Overall.ToString();
+        PcScoreVerdict.Text = $"/100 · {score.Verdict}";
+        PcScoreParts.ItemsSource = score.Parts;
+
+        if (previous is int p)
+        {
+            int delta = score.Overall - p;
+            PcScoreDelta.Text = delta == 0
+                ? "mesma nota da última análise"
+                : delta > 0 ? $"▲ {delta} desde a última análise" : $"▼ {-delta} desde a última análise";
+        }
+        else PcScoreDelta.Text = "primeira análise";
+
+        PcScoreDelta.ToolTip = score.Weakest is { } weak
+            ? $"Ponto mais fraco: {weak.Name} ({weak.Score}/100) — {weak.Detail}"
+            : null;
+    }
+
+    /// <summary>Mostra o cartão "Por que travou" com o que a verificação encontrou nos últimos 30 dias.</summary>
+    private void ShowCrashes(PcCheckReport report)
+    {
+        CrashPanel.Visibility = Visibility.Visible;
+        var crashes = report.Crashes;
+        if (crashes == null)
+        {
+            CrashSummary.Text = "Não foi possível analisar os travamentos agora.";
+            CrashList.ItemsSource = null;
+            return;
+        }
+
+        CrashSummary.Text = crashes.Summary;
+        CrashList.ItemsSource = crashes.Events.Take(10).ToList();
+        CrashEmpty.Visibility = crashes.Events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Resumo do que foi corrigido e do que ainda depende do usuário.</summary>

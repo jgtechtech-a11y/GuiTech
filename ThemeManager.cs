@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.Collections.Generic;
+using System.Windows;
 using System.Windows.Media;
 
 namespace GuiTech;
@@ -40,13 +41,24 @@ public static class ThemeManager
         (SystemColors.InactiveSelectionHighlightBrushKey, "#16332F", "#DDF0ED"),
     };
 
-    public static void Apply(bool light)
+    /// <summary>Opacidade das superfícies quando há imagem de fundo (deixa a imagem aparecer de leve).</summary>
+    private static readonly Dictionary<string, double> TranslucentAlpha = new()
+    {
+        ["Panel"] = 0.62,
+        ["Card"] = 0.74,
+        ["Hover"] = 0.80,
+        ["Active"] = 0.86,
+    };
+
+    public static void Apply(bool light, bool translucent = false)
     {
         IsLight = light;
         var res = Application.Current.Resources;
         foreach (var (key, dark, lightHex) in Palette)
         {
             var color = (Color)ColorConverter.ConvertFromString(light ? lightHex : dark);
+            if (translucent && key is string k && TranslucentAlpha.TryGetValue(k, out var alpha))
+                color = Color.FromArgb((byte)Math.Round(alpha * 255), color.R, color.G, color.B);
             var brush = new SolidColorBrush(color);
             brush.Freeze();
             res[key] = brush; // o XAML usa DynamicResource: trocar o pincel atualiza todos os controles na hora

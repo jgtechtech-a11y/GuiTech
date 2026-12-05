@@ -27,6 +27,8 @@ public partial class MainWindow
     private readonly List<DashEvent> _events = new();
     private List<DashCheck> _health = new();
     private DateTime _healthAt = DateTime.MinValue;
+    private double _energyHours = PowerCost.DefaultHours;
+    private double _energyTariff = PowerCost.DefaultTariff;
 
     // ---------------- coleta (a cada segundo, mesmo com a página fechada) ----------------
 
@@ -102,6 +104,44 @@ public partial class MainWindow
         if (nav != null) nav.IsChecked = true;
     }
 
+    // ---------------- custo de luz estimado ----------------
+
+    private void InitEnergyCost()
+    {
+        _energyHours = PowerCost.ClampHours(_settings.EnergyHoursPerDay > 0
+            ? _settings.EnergyHoursPerDay : PowerCost.DefaultHours);
+        _energyTariff = PowerCost.ClampTariff(_settings.EnergyTariff > 0
+            ? _settings.EnergyTariff : PowerCost.DefaultTariff);
+        EnergyHours.Text = _energyHours.ToString("0.#");
+        EnergyTariff.Text = _energyTariff.ToString("0.00");
+        UpdateEnergyCost();
+    }
+
+    /// <summary>Horas/dia e tarifa são salvos ao sair do campo — sem botão de "aplicar".</summary>
+    private void EnergyInput_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _energyHours = PowerCost.ClampHours(PowerCost.ParseDouble(EnergyHours.Text, _energyHours));
+        _energyTariff = PowerCost.ClampTariff(PowerCost.ParseDouble(EnergyTariff.Text, _energyTariff));
+        EnergyHours.Text = _energyHours.ToString("0.#");
+        EnergyTariff.Text = _energyTariff.ToString("0.00");
+        _settings.EnergyHoursPerDay = _energyHours;
+        _settings.EnergyTariff = _energyTariff;
+        try { _settings.Save(); } catch { }
+        UpdateEnergyCost();
+    }
+
+    private void UpdateEnergyCost()
+    {
+        if (DashEnergyNow == null || DashEnergyCost == null) return;
+        double watts = (_monitor.CpuPower ?? 0) + (MainGpuPower() ?? 0);
+        DashEnergyNow.Text = watts > 0 ? $"{watts:0} W agora (CPU+GPU)" : "sem leitura de consumo agora";
+        DashEnergyCost.Text = watts > 0
+            ? $"≈ {PowerCost.FormatReais(PowerCost.MonthlyReais(watts, _energyHours, _energyTariff))}/mês"
+            : "≈ R$ —";
+        DashEnergyCost.ToolTip = $"CPU + GPU · {_energyHours:0.#} h/dia · R$ {_energyTariff:0.00}/kWh. " +
+                                 "O resto do PC (placa-mãe, discos, ventoinhas) não entra na conta.";
+    }
+
     private void UpdateDashboard(bool full = true)
     {
         DrawDashChart();
@@ -119,6 +159,7 @@ public partial class MainWindow
 
     private void UpdateDashComponents()
     {
+        UpdateEnergyCost();
         var rows = new List<DashComponent>
         {
             new("", "Processador", GameCatalog.ShortCpuName(_cpuName),
@@ -336,6 +377,20 @@ public partial class MainWindow
     private void UpdateDashHealth()
     {
         _healthAt = DateTime.Now;
+
+        var history = _settings.PcScoreHistory;
+        if (history.Count > 0)
+        {
+            var last = history[^1];
+            DashPcScore.Text = last.Score.ToString();
+            DashPcScoreSub.Text = $"/100 · {PcScore.VerdictFor(last.Score)} · {last.Date:dd/MM HH:mm}";
+        }
+        else
+        {
+            DashPcScore.Text = "—";
+            DashPcScoreSub.Text = "rode Verificar PC";
+        }
+
         DashCheck Item(bool ok, string title, string okText, string badText) => new(title, ok ? okText : badText, ok);
 
         var list = new List<DashCheck>();

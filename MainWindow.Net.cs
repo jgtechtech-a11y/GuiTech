@@ -78,10 +78,11 @@ public partial class MainWindow
 
     private void Theme_Click(object sender, RoutedEventArgs e)
     {
-        ThemeManager.Apply(!ThemeManager.IsLight);
+        ThemeManager.Apply(!ThemeManager.IsLight, BackgroundOn);
         _settings.LightTheme = ThemeManager.IsLight;
         try { _settings.Save(); } catch { }
         UpdateThemeButton();
+        UpdateScrim(); // o véu do tema claro é mais fechado
     }
 
     /// <summary>Mostra o ícone do modo para onde o clique leva (sol = ir para o claro, lua = ir para o escuro) e troca o logo.</summary>

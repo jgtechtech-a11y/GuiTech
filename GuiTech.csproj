@@ -14,7 +14,7 @@
     <AssemblyName>GuiTech</AssemblyName>
     <Product>Gui_Tech</Product>
     <Company>Gui_Tech</Company>
-    <Version>0.25.18</Version>
+    <Version>0.25.19</Version>
     <!-- Sem isso, o build dentro do repositório git acrescenta o hash do commit no fim
          da versão exibida (ex.: 0.25.12+546ed9fe...) e o Setup fica com nome feio. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -64,6 +64,9 @@
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
     <PackageReference Include="Vortice.Direct3D12" Version="3.8.3" />
     <PackageReference Include="Vortice.Dxc" Version="3.8.3" />
+    <!-- DXC oficial mais recente (1.9.2609.5). O Vortice.Dxc 3.8.3 fixa no minimo 1.0.5;
+         esta referencia direta sobe para o pacote nativo 1.0.6, que embute o DXC 1.9.2609.5. -->
+    <PackageReference Include="Vortice.Dxc.Native" Version="1.0.6" />
   </ItemGroup>
 
 </Project>

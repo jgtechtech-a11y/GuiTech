@@ -705,24 +705,411 @@ public static class DriverManager
         catch (Exception ex) { return "Falha ao procurar drivers: " + ex.Message; }
     });
 
-    // ------------------------------------------------------------------ Backup
+    // ------------------------------------------------------------------ Backup / restauração
 
-    /// <summary>Exporta todos os drivers de terceiros para uma pasta (pnputil). Serve para reinstalar depois de formatar.</summary>
-    public static async Task<string> BackupAsync(Action<string> progress, CancellationToken ct)
+    /// <summary>Pasta onde ficam os backups de drivers e os instaladores baixados.</summary>
+    public static string BackupRoot => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "GuiTech-Drivers");
+
+    /// <summary>Nome da pasta de um backup: data e hora, sem caracteres inválidos.</summary>
+    public static string BackupFolderName(DateTime when) => when.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
+
+    /// <summary>Pasta nova para o próximo backup (acrescenta -2, -3… se já existir).</summary>
+    public static string NewBackupFolder()
     {
-        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                                  "GuiTech-Drivers", DateTime.Now.ToString("yyyyMMdd-HHmm"));
-        Directory.CreateDirectory(dir);
-        var psi = new ProcessStartInfo("pnputil.exe", $"/export-driver * \"{dir}\"")
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        string root = BackupRoot;
+        string baseName = BackupFolderName(DateTime.Now);
+        string dir = Path.Combine(root, baseName);
+        for (int i = 2; Directory.Exists(dir) && i < 100; i++)
+            dir = Path.Combine(root, baseName + "-" + i);
+        return dir;
+    }
+
+    /// <summary>Um backup de drivers encontrado no disco.</summary>
+    public sealed record DriverBackup(string Path, DateTime When, int Drivers, long SizeBytes)
+    {
+        public string WhenText => When.Date == DateTime.Today
+            ? $"hoje {When:HH:mm}"
+            : When.Year == DateTime.Now.Year ? $"{When:dd/MM HH:mm}" : $"{When:dd/MM/yyyy HH:mm}";
+
+        public string DriversText => Drivers == 1 ? "1 driver" : $"{Drivers} drivers";
+
+        public string SizeText => FormatSize(SizeBytes);
+    }
+
+    private static string FormatSize(long bytes) => bytes >= 1024L * 1024 * 1024
+        ? $"{bytes / (1024.0 * 1024 * 1024):0.0} GB"
+        : bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024):0} MB"
+        : $"{bytes / 1024.0:0} KB";
+
+    private static int CountInf(string dir) =>
+        Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                 .Count(f => f.EndsWith(".inf", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Resultado de uma restauração de drivers.</summary>
+    public sealed record DriverRestoreResult(int Packages, int Added, int ExitCode, string? Error)
+    {
+        public bool Ok => Error == null;
+
+        public string Summary
+        {
+            get
+            {
+                if (Error != null) return "A restauração não terminou: " + Error;
+                string baseMsg = Packages == 1 ? "1 pacote de driver na pasta" : $"{Packages} pacotes de driver na pasta";
+                if (Added > 0)
+                    return $"{baseMsg} · {Added} novo(s) no catálogo do Windows. Reinicie o PC para o Windows instalar nos dispositivos.";
+                return $"{baseMsg} · todos já estavam no catálogo do Windows. Os dispositivos foram reexaminados; " +
+                       "reinicie se algum continuar sem driver.";
+            }
+        }
+    }
+
+    /// <summary>Lê os nomes publicados (oemNN.inf) da saída do pnputil. Serve para saber o que é novo no catálogo.</summary>
+    public static HashSet<string> ParsePublishedNames(IEnumerable<string> lines)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines)
+            foreach (Match m in PublishedName.Matches(line))
+                set.Add(m.Value.ToLowerInvariant());
+        return set;
+    }
+
+    private static readonly Regex PublishedName = new(@"\boem\d+\.inf\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Exporta os drivers de fabricante instalados (os da Microsoft já vêm no Windows) para uma pasta,
+    /// com a lista dos dispositivos e um LEIA-ME. O pnputil só exporta pacotes de terceiros.
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> BackupAsync(string folder, Action<string> progress, CancellationToken ct)
+    {
+        string dir = Path.GetFullPath(folder);
+        try { Directory.CreateDirectory(dir); }
+        catch (Exception ex) { return (false, "Não foi possível criar a pasta do backup: " + ex.Message); }
+
+        // Exportar 70 drivers ocupa alguns GB; melhor avisar antes de encher o disco no meio.
+        try
+        {
+            string? root = Path.GetPathRoot(dir);
+            if (root != null)
+            {
+                long free = new DriveInfo(root).AvailableFreeSpace;
+                if (free < 1536L * 1024 * 1024)
+                    return (false, $"Espaço livre em {root} abaixo de 1,5 GB. Libere espaço (ou faça o backup em outro disco) " +
+                                   "e tente de novo — o backup dos drivers costuma ocupar de 1 a 4 GB.");
+            }
+        }
+        catch { }
+
+        var psi = new ProcessStartInfo("pnputil.exe")
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        psi.ArgumentList.Add("/export-driver");
+        psi.ArgumentList.Add("*");
+        psi.ArgumentList.Add(dir);
+
         using var p = Process.Start(psi)!;
+        var err = new System.Text.StringBuilder();
+        p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lock (err) err.AppendLine(e.Data); };
+        p.BeginErrorReadLine();
+
         int n = 0;
         string? line;
         while ((line = await p.StandardOutput.ReadLineAsync(ct)) != null)
-            if (line.Contains(".inf", StringComparison.OrdinalIgnoreCase)) progress($"Exportando drivers… {++n}");
+            if (line.Contains(".inf", StringComparison.OrdinalIgnoreCase))
+                progress($"Exportando drivers… {++n}");
         await p.WaitForExitAsync(ct);
-        int folders = Directory.GetDirectories(dir).Length;
-        return folders > 0 ? $"{folders} drivers salvos em {dir}" : "Nada foi exportado (execute o programa como administrador).";
+
+        int drivers;
+        try { drivers = CountInf(dir); }
+        catch { drivers = 0; }
+
+        if (drivers == 0)
+        {
+            string detail = err.ToString().Trim();
+            return (false, "Nada foi exportado. O Windows recusou o pnputil — confirme que o Gui_Tech está como administrador." +
+                                    (detail.Length > 0 ? " " + FirstLines(detail, 2) : ""));
+        }
+
+        // Lista dos dispositivos no momento do backup: ajuda a saber o que reinstalar depois de formatar.
+        try
+        {
+            var installed = await Task.Run(() => Inventory().Select(d =>
+                new { d.Device, d.Class, d.Vendor, d.Version, d.Date }).ToList(), ct);
+
+            var manifest = new
+            {
+                CriadoEm = DateTime.Now,
+                Computador = Environment.MachineName,
+                Windows = RuntimeInformation.OSDescription,
+                Pacotes = drivers,
+                Dispositivos = installed,
+            };
+            string json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
+            await File.WriteAllTextAsync(Path.Combine(dir, "backup-info.json"), json, ct);
+        }
+        catch { } // o backup dos drivers vale mesmo sem a lista
+
+        try { await File.WriteAllTextAsync(Path.Combine(dir, "LEIA-ME.txt"), BackupReadme(dir, drivers), ct); }
+        catch { }
+
+        long size = 0;
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                try { size += new FileInfo(f).Length; } catch { }
+        }
+        catch { }
+
+        string sizeText = new DriverBackup(dir, DateTime.Now, drivers, size).SizeText;
+        string warning = p.ExitCode != 0
+            ? $" Atenção: o Windows respondeu com código {p.ExitCode} — o backup pode estar incompleto."
+            : "";
+        return (true, $"{drivers} driver(s) salvos ({sizeText}) em {dir}. Para voltar atrás depois de formatar, " +
+                      "use RESTAURAR DE UMA PASTA (ou o LEIA-ME da pasta)." + warning);
+    }
+
+    private static string BackupReadme(string dir, int drivers)
+    {
+        string path = dir;
+        static string Dq(string s) => "\"" + s + "\"";
+
+        return $"""
+               BACKUP DE DRIVERS DO GUI_TECH
+               Criado em: {DateTime.Now:dd/MM/yyyy HH:mm}
+               Computador: {Environment.MachineName}
+               Windows: {RuntimeInformation.OSDescription}
+               Pacotes: {drivers}
+
+               O QUE TEM AQUI
+               - Uma pasta por driver de fabricante, com os arquivos .inf/.sys/.dll originais.
+               - backup-info.json: lista dos dispositivos e versões no momento do backup.
+               - Drivers da Microsoft não entram: eles já vêm no Windows.
+
+               COMO RESTAURAR
+               1. Gui_Tech > Central de drivers > BACKUP E RESTAURAÇÃO DOS DRIVERS > Restaurar de uma pasta...
+               2. Escolha esta pasta ({path}) e confirme. O Windows copia os pacotes e tenta instalar.
+               3. Reinicie o PC.
+
+               Se preferir o Prompt de Comando como administrador:
+               pnputil /add-driver {Dq(path)} /subdirs /install
+               (não use /subdirs se copiou só os arquivos de um driver para a raiz da pasta)
+
+               Leve esta pasta num pendrive ou para a nuvem antes de formatar.
+               """;
+    }
+
+    private static string FirstLines(string text, int count) =>
+        string.Join(" ", text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(count));
+
+    /// <summary>Backups que estão em Documentos\GuiTech-Drivers (pastas com pacotes .inf), do mais novo para o mais antigo.</summary>
+    public static List<DriverBackup> ListBackups(string? root = null)
+    {
+        string rootDir = root ?? BackupRoot;
+        var list = new List<DriverBackup>();
+        try
+        {
+            if (!Directory.Exists(rootDir)) return list;
+            foreach (var dir in Directory.GetDirectories(rootDir))
+            {
+                string name = Path.GetFileName(dir);
+                if (name.Equals("Instaladores", StringComparison.OrdinalIgnoreCase)) continue;
+
+                int drivers = 0;
+                long size = 0;
+                try
+                {
+                    foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                    {
+                        try { size += new FileInfo(f).Length; } catch { }
+                        if (f.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)) drivers++;
+                    }
+                }
+                catch { }
+                if (drivers == 0) continue;
+
+                DateTime when = Directory.GetCreationTime(dir);
+                if (name.Length >= 13 &&
+                    DateTime.TryParseExact(name[..13], "yyyyMMdd-HHmm", CultureInfo.InvariantCulture,
+                                           DateTimeStyles.None, out var parsed))
+                    when = parsed;
+
+                list.Add(new DriverBackup(dir, when, drivers, size));
+            }
+        }
+        catch { }
+        return list.OrderByDescending(b => b.When).ToList();
+    }
+
+    /// <summary>Conferência de uma pasta de backup: só lê, não instala nem altera nada.</summary>
+    public sealed record DriverBackupInspection(
+        string Folder, int Packages, long SizeBytes, DateTime? When,
+        string Machine, string Windows, int? DeclaredPackages, int? DeclaredDevices, string? Error)
+    {
+        public bool Ok => Error == null && Packages > 0;
+
+        public string Headline => !Ok
+            ? (Error ?? "Nenhum pacote .inf encontrado.")
+            : $"{Packages} pacote(s) · {FormatSize(SizeBytes)}" +
+              (DeclaredPackages is int d && d != Packages ? " · manifesto divergente" : " · pronto para restaurar");
+
+        public string Report
+        {
+            get
+            {
+                var lines = new List<string>();
+                if (Error != null) { lines.Add(Error); return string.Join(Environment.NewLine, lines); }
+
+                lines.Add($"Pasta: {Folder}");
+                lines.Add($"Pacotes .inf: {Packages}");
+                lines.Add($"Tamanho: {FormatSize(SizeBytes)}");
+                if (When is { } w) lines.Add($"Backup feito em: {w:dd/MM/yyyy HH:mm}");
+                if (Machine.Length > 0) lines.Add($"Computador: {Machine}");
+                if (Windows.Length > 0) lines.Add($"Windows: {Windows}");
+                if (DeclaredDevices is int devices) lines.Add($"Dispositivos listados: {devices}");
+                if (DeclaredPackages is int declared && declared != Packages)
+                    lines.Add($"Atenção: o manifesto diz {declared} pacote(s) e a pasta tem {Packages}. " +
+                              "Algo foi alterado depois do backup.");
+                if (When == null)
+                    lines.Add("Sem manifesto: é um backup antigo ou a pasta foi montada à mão; os .inf ainda podem ser restaurados.");
+
+                lines.Add("");
+                lines.Add("Nada foi instalado: esta conferência é somente leitura.");
+                return string.Join(Environment.NewLine, lines);
+            }
+        }
+    }
+
+    /// <summary>Lê uma pasta de backup e devolve o que será restaurado, sem tocar nos drivers do Windows.</summary>
+    public static DriverBackupInspection InspectBackup(string folder)
+    {
+        string dir;
+        try { dir = Path.GetFullPath(folder); }
+        catch { return new(folder, 0, 0, null, "", "", null, null, "A pasta escolhida não é válida."); }
+        if (!Directory.Exists(dir)) return new(dir, 0, 0, null, "", "", null, null, "A pasta não existe mais.");
+
+        int packages = 0;
+        long size = 0;
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                try { size += new FileInfo(f).Length; } catch { }
+                if (f.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)) packages++;
+            }
+        }
+        catch (Exception ex)
+        {
+            return new(dir, packages, size, null, "", "", null, null, "Não foi possível ler a pasta: " + ex.Message);
+        }
+
+        if (packages == 0)
+            return new(dir, 0, 0, null, "", "", null, null, "Esta pasta não tem pacotes .inf — não é um backup de drivers.");
+
+        DateTime? when = null;
+        string machine = "", windows = "";
+        int? declared = null, devices = null;
+        try
+        {
+            string manifest = Path.Combine(dir, "backup-info.json");
+            if (File.Exists(manifest))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
+                var root = doc.RootElement;
+                if (root.TryGetProperty("CriadoEm", out var created) && created.TryGetDateTime(out var dt)) when = dt;
+                if (root.TryGetProperty("Computador", out var m)) machine = m.ToString();
+                if (root.TryGetProperty("Windows", out var w)) windows = w.ToString();
+                if (root.TryGetProperty("Pacotes", out var p) && p.TryGetInt32(out var pn)) declared = pn;
+                if (root.TryGetProperty("Dispositivos", out var d) && d.ValueKind == JsonValueKind.Array)
+                    devices = d.GetArrayLength();
+            }
+        }
+        catch { } // manifesto ilegível não impede a conferência dos .inf
+
+        return new(dir, packages, size, when, machine, windows, declared, devices, null);
+    }
+
+    /// <summary>
+    /// Reinstala todos os pacotes .inf de uma pasta de backup (pnputil /add-driver ... /subdirs /install),
+    /// reexamina os dispositivos e informa quantos pacotes eram novos no catálogo do Windows.
+    /// </summary>
+    public static async Task<DriverRestoreResult> RestoreAsync(string folder, Action<string> progress, CancellationToken ct)
+    {
+        string dir;
+        try { dir = Path.GetFullPath(folder); }
+        catch { return new(0, 0, -1, "a pasta escolhida não é válida."); }
+        if (!Directory.Exists(dir)) return new(0, 0, -1, "a pasta não existe mais.");
+
+        int packages;
+        try { packages = CountInf(dir); }
+        catch (Exception ex) { return new(0, 0, -1, "não foi possível ler a pasta: " + ex.Message); }
+        if (packages == 0)
+            return new(0, 0, -1, "esta pasta não tem pacotes .inf. Escolha a pasta criada pelo backup (ex.: 20261204-2210).");
+
+        progress($"Conferindo o catálogo do Windows antes de restaurar {packages} pacote(s)…");
+        var before = await PublishedNamesAsync(ct);
+
+        var psi = new ProcessStartInfo("pnputil.exe")
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        psi.ArgumentList.Add("/add-driver");
+        psi.ArgumentList.Add(dir);
+        psi.ArgumentList.Add("/subdirs");
+        psi.ArgumentList.Add("/install");
+
+        using var p = Process.Start(psi)!;
+        var err = new System.Text.StringBuilder();
+        p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lock (err) err.AppendLine(e.Data); };
+        p.BeginErrorReadLine();
+
+        var tail = new Queue<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? line;
+        while ((line = await p.StandardOutput.ReadLineAsync(ct)) != null)
+        {
+            lock (tail) { tail.Enqueue(line); while (tail.Count > 8) tail.Dequeue(); }
+
+            if (line.Contains(".inf", StringComparison.OrdinalIgnoreCase))
+            {
+                string name = line[(line.LastIndexOf(':') + 1)..].Trim();
+                if (!PublishedName.IsMatch(name) && seen.Add(name))
+                    progress($"Restaurando drivers… {Math.Min(packages, seen.Count)} de {packages}");
+            }
+        }
+        await p.WaitForExitAsync(ct);
+
+        var after = await PublishedNamesAsync(ct);
+        int added = after.Count(x => !before.Contains(x));
+
+        progress("Reexaminando os dispositivos para usar os drivers…");
+        try { await ScanDevicesAsync(); } catch { }
+
+        if (p.ExitCode != 0)
+        {
+            string detail = FirstLines(err.ToString(), 2);
+            if (detail.Length == 0) lock (tail) detail = FirstLines(string.Join("\n", tail), 1);
+            return new(packages, added, p.ExitCode,
+                $"o Windows respondeu com código {p.ExitCode}." + (detail.Length > 0 ? " " + detail : ""));
+        }
+
+        return new(packages, added, 0, null);
+    }
+
+    /// <summary>Nomes publicados no catálogo do driver store (oemNN.inf), lendo o pnputil /enum-drivers.</summary>
+    private static async Task<HashSet<string>> PublishedNamesAsync(CancellationToken ct)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var psi = new ProcessStartInfo("pnputil.exe")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            psi.ArgumentList.Add("/enum-drivers");
+            using var p = Process.Start(psi)!;
+            string? line;
+            while ((line = await p.StandardOutput.ReadLineAsync(ct)) != null)
+                foreach (var name in ParsePublishedNames(new[] { line })) names.Add(name);
+            await p.WaitForExitAsync(ct);
+        }
+        catch { }
+        return names;
     }
 
     // ------------------------------------------------------------------ Instalador oficial (download)
