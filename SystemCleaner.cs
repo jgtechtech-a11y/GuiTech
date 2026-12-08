@@ -273,10 +273,9 @@ public static class SystemCleaner
                     foreach (var root in t.Folders)
                     {
                         if (!Directory.Exists(root)) continue;
-                        foreach (var d in Directory.GetDirectories(root, "*", SearchOption.AllDirectories)
-                                                     .OrderByDescending(p => p.Length))
+                        foreach (var d in EmptyDirectories(root))
                         {
-                            try { if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d); } catch { }
+                            try { Directory.Delete(d); } catch { }
                         }
                     }
                 }
@@ -358,6 +357,45 @@ public static class SystemCleaner
                 yield return info;
             }
         }
+    }
+
+    /// <summary>
+    /// Subpastas vazias dentro da raiz, da mais profunda para a mais rasa. Usa a mesma proteção da
+    /// enumeração de arquivos: reparse points (junctions, symlinks) não são seguidos, então nada fora
+    /// da raiz autorizada entra na lista. A própria raiz nunca é devolvida.
+    /// </summary>
+    public static List<string> EmptyDirectories(string root)
+    {
+        var empty = new List<string>();
+        if (string.IsNullOrEmpty(root)) return empty;
+
+        string fullRoot;
+        try { fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar; }
+        catch { return empty; }
+        if (!Directory.Exists(fullRoot)) return empty;
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
+
+        List<string> dirs;
+        try { dirs = Directory.EnumerateDirectories(fullRoot, "*", options).ToList(); }
+        catch { return empty; }
+
+        foreach (var d in dirs.OrderByDescending(p => p.Length))
+        {
+            try
+            {
+                if (!d.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue;
+                if (!Directory.EnumerateFileSystemEntries(d).Any()) empty.Add(d);
+            }
+            catch { }
+        }
+        return empty;
     }
 
     // ------------------------------------------------------------------ Lixeira

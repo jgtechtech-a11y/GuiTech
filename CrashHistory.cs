@@ -172,10 +172,12 @@ public static class CrashHistory
         }
         catch (Exception ex) { error ??= ex.Message; }
 
-        // WHEA: erros de hardware (CPU/RAM/PCIe). Conta todos, mas mostra só o mais recente.
+        // WHEA: erros de hardware (CPU/RAM/PCIe). Só Critical/Error/Warning: evento informativo
+        // do provedor não é falha de hardware. Conta todos, mas mostra só o mais recente.
         try
         {
-            var list = Query(Xpath("Provider[@Name='Microsoft-Windows-WHEA-Logger']"), 200);
+            var list = Query(Xpath("Provider[@Name='Microsoft-Windows-WHEA-Logger']"), 200)
+                .Where(e => IsHardwareErrorEvent(e.Provider, e.Id, e.Level)).ToList();
             whea = list.Count;
             if (list.Count > 0)
             {
@@ -188,11 +190,14 @@ public static class CrashHistory
         catch (Exception ex) { error ??= ex.Message; }
 
         // Reinícios do driver de vídeo (TDR): custam o jogo e indicam driver/overclock instável.
+        // O filtro real (EventID + nível) fica em IsGpuResetEvent: o provedor AMD registra muita
+        // mensagem informativa que não é falha nenhuma.
         try
         {
             var list = Query(Xpath("(Provider[@Name='Display'] and EventID=4101) or " +
                                    "(Provider[@Name='nvlddmkm'] and (EventID=13 or EventID=153)) or " +
-                                   "Provider[@Name='amdkmdag']"), 50);
+                                   "Provider[@Name='amdkmdag']"), 200)
+                .Where(e => IsGpuResetEvent(e.Provider, e.Id, e.Level)).ToList();
             gpuResets = list.Count;
             if (list.Count > 0)
             {
@@ -239,7 +244,7 @@ public static class CrashHistory
         return new CrashReport(listOut, blue, shutdownCount, diskCount, whea, gpuResets, error);
     }
 
-    private sealed record RawEvent(DateTime When, int Id, string Provider, string Message);
+    private sealed record RawEvent(DateTime When, int Id, string Provider, string Message, int Level);
 
     private static List<RawEvent> Query(string xpath, int max)
     {
@@ -251,11 +256,42 @@ public static class CrashHistory
             {
                 string message = "";
                 try { message = rec.FormatDescription() ?? ""; } catch { }
-                list.Add(new RawEvent(rec.TimeCreated ?? DateTime.MinValue, rec.Id, rec.ProviderName ?? "", message));
+                list.Add(new RawEvent(rec.TimeCreated ?? DateTime.MinValue, rec.Id, rec.ProviderName ?? "", message, rec.Level ?? 4));
             }
         }
         return list;
     }
+
+    // Níveis do log de eventos do Windows: 1 = Critical, 2 = Error, 3 = Warning, 4 = Information, 5 = Verbose.
+    private static bool IsErrorLevel(int level) => level <= 2;
+    private static bool IsWarningOrWorse(int level) => level <= 3;
+
+    /// <summary>
+    /// O evento representa de fato uma falha/reinicialização do driver de vídeo?
+    /// Incluídos: Display 4101 (TDR clássico "o driver parou de responder e se recuperou"),
+    /// nvlddmkm 13 e 153 (TDR da NVIDIA) e amdkmdag 4101 (mesmo TDR pelo provedor AMD).
+    /// O provedor AMD também entra quando o evento é Critical/Error: são falhas do driver.
+    /// Excluídos: qualquer evento Information/Verbose do amdkmdag (inicialização, PnP, telemetria),
+    /// que antes inflava a contagem de "reinícios" sem ser falha.
+    /// </summary>
+    public static bool IsGpuResetEvent(string provider, int eventId, int level)
+    {
+        if (string.Equals(provider, "Display", StringComparison.OrdinalIgnoreCase))
+            return eventId == 4101;
+        if (string.Equals(provider, "nvlddmkm", StringComparison.OrdinalIgnoreCase))
+            return eventId is 13 or 153;
+        if (string.Equals(provider, "amdkmdag", StringComparison.OrdinalIgnoreCase))
+            return eventId == 4101 || IsErrorLevel(level);
+        return false;
+    }
+
+    /// <summary>
+    /// WHEA conta como erro de hardware só em Critical/Error/Warning. Information/Verbose do
+    /// provedor não é falha comprovada de CPU/RAM/PCIe e fica de fora.
+    /// </summary>
+    public static bool IsHardwareErrorEvent(string provider, int eventId, int level) =>
+        string.Equals(provider, "Microsoft-Windows-WHEA-Logger", StringComparison.OrdinalIgnoreCase)
+        && IsWarningOrWorse(level);
 
     private static string FirstLine(string text, int max)
     {

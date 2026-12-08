@@ -101,8 +101,27 @@ public partial class MainWindow
                 UseShellExecute = true,
             };
 
-            Process.Start(start);
-            await Task.Delay(400);   // dá tempo de o instalador iniciar antes de fechar o app
+            // Confirma a inicialização de verdade: sem atraso arbitrário. Se o instalador sair
+            // logo em seguida (falha/bloqueio), o app NÃO fecha nem aparenta estar atualizando.
+            using var setupProcess = Process.Start(start);
+            if (setupProcess == null)
+            {
+                RestoreUpdateButton();
+                UpdateStatus.Text = "Não consegui confirmar a abertura do instalador. Tente de novo ou baixe pelo navegador.";
+                return;
+            }
+
+            bool exitedEarly = await Task.Run(() => setupProcess.WaitForExit(3000));
+            if (exitedEarly)
+            {
+                RestoreUpdateButton();
+                UpdateTitle.Text = "Não foi possível atualizar agora";
+                UpdateStatus.Text = $"O instalador terminou antes de começar (código 0x{setupProcess.ExitCode:X}). " +
+                                    "Nada foi atualizado; tente de novo ou baixe pelo navegador.";
+                return;
+            }
+
+            UpdateStatus.Text = "Instalador aberto. O Gui_Tech vai fechar para concluir a atualização…";
             Application.Current.Shutdown();
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)

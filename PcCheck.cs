@@ -123,6 +123,7 @@ public static class PcCheck
         int startupOn = 0, startupBroken = 0;
         int backgroundApps = 0;
         bool rebootPending = false;
+        bool systemDataKnown = false; // só vira true quando alguma leitura de sistema realmente aconteceu
 
         // 1) Memória: só informa; quem libera é o botão CORRIGIR.
         Step(0.04, "Conferindo a memória RAM…");
@@ -265,6 +266,7 @@ public static class PcCheck
         {
             var problems = DriverManager.ProblemDevices();
             problemDevices = problems.Count;
+            systemDataKnown = true;
             if (problems.Count == 0)
                 report.Items.Add(new PcCheckItem { Level = PcCheckLevel.Ok, Title = "Dispositivos", Detail = "Todos os dispositivos estão com driver instalado." });
             else
@@ -290,6 +292,7 @@ public static class PcCheck
             int missing = list.Count(e => e.FileMissing);
             startupOn = on;
             startupBroken = missing;
+            systemDataKnown = true;
             if (missing > 0)
                 report.Items.Add(new PcCheckItem
                 {
@@ -320,6 +323,7 @@ public static class PcCheck
             var apps = Optimizer.ListApps();
             var background = apps.Where(a => a.IsBackground || a.IsIdle).ToList();
             backgroundApps = background.Count;
+            systemDataKnown = true;
             long memory = background.Sum(a => a.MemoryBytes);
             if (background.Count >= 4)
                 report.Items.Add(new PcCheckItem
@@ -375,6 +379,8 @@ public static class PcCheck
         {
             var crashes = CrashHistory.Read(30);
             report.Crashes = crashes;
+            // Falha ao ler o log não é "nenhum travamento": a área só conta como medida sem erro.
+            if (CrashDataKnown(crashes)) systemDataKnown = true;
             if (crashes.Error != null)
             {
                 report.Items.Add(new PcCheckItem
@@ -468,6 +474,7 @@ public static class PcCheck
                 CpuTemp = cpuTemp,
                 GpuTemp = gpuTemp,
                 RebootPending = rebootPending,
+                SystemDataKnown = systemDataKnown,
                 Whea = report.Crashes?.Whea ?? 0,
                 GpuResets = report.Crashes?.GpuResets ?? 0,
             });
@@ -780,6 +787,9 @@ public static class PcCheck
             report.Items.Add(new PcCheckItem { Level = PcCheckLevel.Suggestion, Title = "Sistema de arquivos", Detail = "Não foi possível verificar: " + ex.Message });
         }
     }
+
+    /// <summary>O histórico de travamentos foi lido de verdade (sem erro)? Erro não é "zero travamentos".</summary>
+    public static bool CrashDataKnown(CrashReport? crashes) => crashes != null && crashes.Error == null;
 
     private static bool RebootPending()
     {

@@ -5,10 +5,19 @@ using System.Runtime.InteropServices;
 
 namespace GuiTech;
 
+/// <summary>
+/// Identidade de um processo vista na listagem: PID, hora de início (o Windows reutiliza PID),
+/// executável e sessão. O fechamento só age em quem continua com exatamente esta identidade.
+/// </summary>
+public sealed record ProcessTarget(int Id, DateTime StartTime, string Path, int SessionId);
+
 /// <summary>Programa (agrupado pelo nome do executável) que pode ser fechado para liberar recursos.</summary>
 public sealed class BackgroundApp : INotifyPropertyChanged
 {
     public string ProcessName { get; init; } = "";
+
+    /// <summary>Processos identificados na listagem (o fechamento não reenumera por nome).</summary>
+    public IReadOnlyList<ProcessTarget> Targets { get; init; } = Array.Empty<ProcessTarget>();
     public string Title { get; init; } = "";
     public string Detail { get; init; } = "";
     public long MemoryBytes { get; init; }
@@ -160,7 +169,7 @@ public static class Optimizer
             {
                 ProcessName = name, Title = title, Detail = string.Join(" · ", parts), MemoryBytes = mem, Count = procs.Count,
                 HasWindow = hasWindow, Suggested = suggested, IsIdle = cpu < IdleCpuPercent, CpuPercent = cpu,
-                Selected = suggested
+                Selected = suggested, Targets = CaptureTargets(procs)
             });
         }
         return result
@@ -191,18 +200,80 @@ public static class Optimizer
 
     private static IntPtr SafeWindow(Process p) { try { return p.MainWindowHandle; } catch { return IntPtr.Zero; } }
 
+    /// <summary>Guarda quem foi identificado na listagem (sem acesso ao caminho, o processo fica de fora).</summary>
+    private static List<ProcessTarget> CaptureTargets(IEnumerable<Process> procs)
+    {
+        var list = new List<ProcessTarget>();
+        foreach (var p in procs)
+        {
+            try
+            {
+                string path = p.MainModule?.FileName ?? "";
+                if (path.Length == 0) continue;
+                list.Add(new ProcessTarget(p.Id, p.StartTime, path, p.SessionId));
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Confirma que o processo vivo é exatamente o que foi identificado: mesmo PID, mesma hora de início
+    /// (impede agir num PID reutilizado), mesma sessão e mesmo executável.
+    /// </summary>
+    public static bool Matches(Process p, ProcessTarget t)
+    {
+        try
+        {
+            if (p.Id != t.Id || p.SessionId != t.SessionId || p.StartTime != t.StartTime) return false;
+            if (t.Path.Length == 0) return false;
+            return string.Equals(p.MainModule?.FileName, t.Path, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Devolve o processo só se a identidade ainda for a da listagem; senão, null (não se mexe nele).</summary>
+    private static Process? Validated(ProcessTarget t)
+    {
+        try
+        {
+            var p = Process.GetProcessById(t.Id);
+            if (!Matches(p, t) || Protected.Contains(p.ProcessName)) { p.Dispose(); return null; }
+            return p;
+        }
+        catch { return null; } // já saiu ou sem acesso
+    }
+
+    private static int Remaining(IEnumerable<ProcessTarget> targets)
+    {
+        int alive = 0;
+        foreach (var t in targets)
+        {
+            using var p = Validated(t);
+            if (p != null) alive++;
+        }
+        return alive;
+    }
+
     /// <summary>
     /// Fecha os programas: com janela → pede para fechar (como clicar no X), sem forçar, para não perder nada
-    /// não salvo; sem janela (segundo plano) → encerra.
+    /// não salvo; sem janela (segundo plano) → encerra. Só os processos identificados na listagem, na mesma
+    /// sessão e com a identidade revalidada na hora — nunca um processo novo com o mesmo nome.
     /// </summary>
     public static CloseResult CloseApps(IEnumerable<BackgroundApp> apps)
     {
         var closed = new List<string>();
         var notClosed = new List<string>();
+        int session = Process.GetCurrentProcess().SessionId;
+
         foreach (var app in apps)
         {
-            foreach (var p in Process.GetProcessesByName(app.ProcessName))
+            var targets = app.Targets.Where(t => t.SessionId == session).ToList();
+
+            foreach (var t in targets)
             {
+                using var p = Validated(t);
+                if (p == null) continue;
                 try
                 {
                     if (SafeWindow(p) != IntPtr.Zero) p.CloseMainWindow();
@@ -211,20 +282,24 @@ public static class Optimizer
                 }
                 catch { }
             }
+
             // Dá até 4 s para fecharem sozinhos.
             var sw = Stopwatch.StartNew();
-            while (sw.Elapsed.TotalSeconds < 4 && Process.GetProcessesByName(app.ProcessName).Length > 0) Thread.Sleep(200);
+            while (sw.Elapsed.TotalSeconds < 4 && Remaining(targets) > 0) Thread.Sleep(200);
 
-            // O que sobrou sem janela não tem como salvar nada: encerra (com os filhos).
-            foreach (var p in Process.GetProcessesByName(app.ProcessName))
+            // O que sobrou sem janela não tem como salvar nada: encerra (com os filhos), revalidando de novo.
+            foreach (var t in targets)
             {
+                using var p = Validated(t);
+                if (p == null) continue;
                 try
                 {
                     if (SafeWindow(p) == IntPtr.Zero) p.Kill(true);
                 }
                 catch { }
             }
-            if (Process.GetProcessesByName(app.ProcessName).Length == 0) closed.Add(app.Title);
+
+            if (Remaining(targets) == 0) closed.Add(app.Title);
             else notClosed.Add(app.Title);
         }
         return new CloseResult(closed, notClosed);

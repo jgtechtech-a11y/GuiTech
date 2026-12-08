@@ -1,11 +1,16 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace GuiTech;
 
-public sealed record RepairResult(int ExitCode, bool Cancelled, string? Error);
+public sealed record RepairResult(int ExitCode, bool Cancelled, string? Error)
+{
+    /// <summary>O cancelamento precisou encerrar a ferramenta à força (ela não saiu com Ctrl+C).</summary>
+    public bool ForcedStop { get; init; }
+}
 
 /// <summary>
 /// Manutenção do Windows: SFC (arquivos do sistema), DISM (imagem do Windows) e CHKDSK (unidades).
@@ -45,9 +50,22 @@ public static class SystemRepair
         repair ? $"& '{Dism}' /Online /Cleanup-Image /RestoreHealth"
                : $"& '{Dism}' /Online /Cleanup-Image /ScanHealth";
 
-    public static string ScriptChkdsk(string drive, bool repair) =>
-        repair ? $"'Y' | & '{Chkdsk}' '{drive}:' /f"
-               : $"& '{Chkdsk}' '{drive}:' /scan";
+    /// <summary>
+    /// Normaliza a unidade para "C:" (uma letra e um dois-pontos só). FixedDrives() já devolve "C:",
+    /// então concatenar ":" aqui gerava "C::" — caminho inválido para o CHKDSK.
+    /// </summary>
+    public static string NormalizeDrive(string? drive)
+    {
+        char letter = (drive ?? "").Trim().FirstOrDefault(char.IsLetter);
+        return letter == '\0' ? "C:" : char.ToUpperInvariant(letter) + ":";
+    }
+
+    public static string ScriptChkdsk(string drive, bool repair)
+    {
+        string root = NormalizeDrive(drive);
+        return repair ? $"'Y' | & '{Chkdsk}' '{root}' /f"
+                      : $"& '{Chkdsk}' '{root}' /scan";
+    }
 
     // ------------------------------------------------------------------ execução
 
@@ -102,8 +120,11 @@ public static class SystemRepair
             }
             catch (OperationCanceledException)
             {
-                try { p.Kill(true); } catch { }
-                return new RepairResult(-1, true, null);
+                // Interromper SFC/DISM/CHKDSK matando o processo pode deixar a manutenção pela metade.
+                // Primeiro pede Ctrl+C; só encerra à força se a ferramenta não sair sozinha.
+                // A espera (10 s + 3 s) roda fora da thread da janela, para a interface não congelar.
+                bool forced = !await Task.Run(() => StopGracefully(p));
+                return new RepairResult(-1, true, null) { ForcedStop = forced };
             }
 
             // Dá um instante para as últimas linhas chegarem.
@@ -119,6 +140,48 @@ public static class SystemRepair
             p?.Dispose();
         }
     }
+
+    /// <summary>
+    /// Tenta terminar a ferramenta com Ctrl+C (o jeito que SFC/DISM/CHKDSK esperam ser interrompidas)
+    /// e espera um pouco. Devolve true se ela saiu; false se foi preciso matar o processo.
+    /// </summary>
+    private static bool StopGracefully(Process p)
+    {
+        try
+        {
+            if (p.HasExited) return true;
+            SendCtrlC(p.Id);
+            if (p.WaitForExit(10_000)) return true;
+        }
+        catch { }
+
+        try { p.Kill(true); } catch { }
+        try { p.WaitForExit(3000); } catch { }
+        return false;
+    }
+
+    /// <summary>Entrega Ctrl+C no console da ferramenta (sem janela própria, o console é compartilhado).</summary>
+    private static void SendCtrlC(int pid)
+    {
+        try { FreeConsole(); } catch { }
+        if (!AttachConsole((uint)pid)) return;
+        try
+        {
+            SetConsoleCtrlHandler(IntPtr.Zero, true); // este app não deve sair junto
+            GenerateConsoleCtrlEvent(CtrlC, 0);
+        }
+        finally
+        {
+            FreeConsole();
+            SetConsoleCtrlHandler(IntPtr.Zero, false);
+        }
+    }
+
+    private const uint CtrlC = 0;
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AttachConsole(uint processId);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint processGroupId);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetConsoleCtrlHandler(IntPtr handlerRoutine, bool add);
 
     /// <summary>Percentual mostrado por DISM/CHKDSK ("[========== 42,3% ]"), quando existir.</summary>
     public static double? Percent(string line)

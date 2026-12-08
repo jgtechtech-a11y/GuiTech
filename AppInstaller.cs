@@ -39,6 +39,14 @@ public sealed class InstallableApp : INotifyPropertyChanged
     }
 }
 
+/// <summary>Resultado da instalação: confirmada no sistema, falha ou sem confirmação suficiente.</summary>
+public enum InstallStatus { Confirmed, Failed, Inconclusive }
+
+public sealed record InstallResult(InstallStatus Status, string Message)
+{
+    public bool Ok => Status == InstallStatus.Confirmed;
+}
+
 /// <summary>
 /// Catálogo de apps essenciais e instalação silenciosa pelo winget (Gerenciador de Pacotes do Windows), que baixa
 /// sempre a versão oficial mais recente do site do fabricante e confere o hash do instalador.
@@ -136,32 +144,98 @@ public static class AppInstaller
         }
     }
 
-    /// <summary>Instala um app em silêncio. Retorna (ok, mensagem curta).</summary>
-    public static async Task<(bool Ok, string Message)> InstallAsync(InstallableApp app, CancellationToken ct, bool upgrade = false)
+    /// <summary>
+    /// Instala um app em silêncio. O código de saída do winget não basta: quando ele termina sem erro,
+    /// o pacote é procurado pelo identificador exato antes de declarar sucesso.
+    /// </summary>
+    public static async Task<InstallResult> InstallAsync(InstallableApp app, CancellationToken ct, bool upgrade = false)
     {
-        var psi = new ProcessStartInfo(WingetPath,
-            $"{(upgrade ? "upgrade" : "install")} --id {app.WingetId} -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity")
+        string output;
+        int exitCode;
+        using (var p = Process.Start(WingetPsi($"{(upgrade ? "upgrade" : "install")} --id {app.WingetId} -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"))
+               ?? throw new InvalidOperationException("Não foi possível iniciar o winget."))
         {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-        };
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Não foi possível iniciar o winget.");
-        var outTask = p.StandardOutput.ReadToEndAsync(ct);
-        var errTask = p.StandardError.ReadToEndAsync(ct);
-        try { await p.WaitForExitAsync(ct); }
-        catch (OperationCanceledException) { try { p.Kill(true); } catch { } throw; }
-        string output = await outTask + await errTask;
+            var outTask = p.StandardOutput.ReadToEndAsync(ct);
+            var errTask = p.StandardError.ReadToEndAsync(ct);
+            try { await p.WaitForExitAsync(ct); }
+            catch (OperationCanceledException) { try { p.Kill(true); } catch { } throw; }
+            output = await outTask + await errTask;
+            exitCode = p.ExitCode;
+        }
 
-        return p.ExitCode switch
+        switch ((uint)exitCode)
         {
-            0 => (true, "Instalado."),
-            unchecked((int)0x8A15002B) or unchecked((int)0x8A150061) => (true, "Já estava instalado."),
-            unchecked((int)0x8A150014) => (false, "Pacote não encontrado no winget."),
-            unchecked((int)0x8A150008) => (false, "Falha no download: confira a internet e tente de novo."),
-            _ => (false, $"Falhou (código 0x{p.ExitCode:X8}). {LastLine(output)}".Trim()),
-        };
+            case 0:
+            case 0x8A15002B:
+            case 0x8A150061:
+                // Sem erro do winget, mas a instalação só é declarada com o pacote confirmado.
+                bool? confirmed = await ConfirmInstalledAsync(app.WingetId, ct);
+                if (confirmed == true)
+                    return new(InstallStatus.Confirmed, exitCode == 0 ? "Instalado e confirmado." : "Já estava instalado.");
+                if (confirmed == false)
+                    return new(InstallStatus.Failed,
+                        "O winget terminou sem erro, mas o pacote não aparece como instalado. " + LastLine(output));
+                return new(InstallStatus.Inconclusive,
+                    "O winget terminou sem erro, mas não consegui confirmar a instalação. Confira em Aplicativos instalados.");
+
+            case 0x8A150014:
+                return new(InstallStatus.Failed, "Pacote não encontrado no winget.");
+            case 0x8A150008:
+                return new(InstallStatus.Failed, "Falha no download: confira a internet e tente de novo.");
+            default:
+                return new(InstallStatus.Failed, $"Falhou (código 0x{exitCode:X8}). {LastLine(output)}".Trim());
+        }
     }
+
+    private static ProcessStartInfo WingetPsi(string arguments) => new(WingetPath, arguments)
+    {
+        UseShellExecute = false, CreateNoWindow = true,
+        RedirectStandardOutput = true, RedirectStandardError = true,
+        StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+    };
+
+    /// <summary>
+    /// Confere pelo identificador exato: true = aparece na lista de instalados; false = a consulta
+    /// funcionou e ele não está lá; null = não foi possível consultar (resultado inconclusivo).
+    /// </summary>
+    private static async Task<bool?> ConfirmInstalledAsync(string wingetId, CancellationToken ct)
+    {
+        try
+        {
+            using var p = Process.Start(WingetPsi($"list --id {wingetId} -e --accept-source-agreements --disable-interactivity"));
+            if (p == null) return null;
+            var outTask = p.StandardOutput.ReadToEndAsync(ct);
+            var errTask = p.StandardError.ReadToEndAsync(ct);
+            try { await p.WaitForExitAsync(ct); }
+            catch (OperationCanceledException) { try { p.Kill(true); } catch { } throw; }
+            string output = await outTask + await errTask;
+            return ListConfirms(output, wingetId);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
+    }
+
+    /// <summary>O identificador aparece como pacote completo na saída do "winget list"?</summary>
+    public static bool ListConfirms(string? output, string wingetId)
+    {
+        if (string.IsNullOrEmpty(output) || string.IsNullOrWhiteSpace(wingetId)) return false;
+
+        foreach (string raw in output.Split('\n', '\r'))
+        {
+            string line = raw.Trim();
+            int index = line.IndexOf(wingetId, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) continue;
+
+            // O ID precisa aparecer inteiro: "Valve.SteamExtra" não confirma "Valve.Steam".
+            bool startOk = index == 0 || !IsIdChar(line[index - 1]);
+            int end = index + wingetId.Length;
+            bool endOk = end >= line.Length || !IsIdChar(line[end]);
+            if (startOk && endOk) return true;
+        }
+        return false;
+    }
+
+    private static bool IsIdChar(char c) => char.IsLetterOrDigit(c) || c is '.' or '-' or '_';
 
     /// <summary>Última linha útil da saída do winget (sem as barras de progresso).</summary>
     private static string LastLine(string output) =>

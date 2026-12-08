@@ -149,13 +149,18 @@ public partial class MainWindow
 
         _debloatBusy = true;
         UpdateDebloatSummary();
+        int exact = 0, fallback = 0;
+        var errors = new List<string>();
         try
         {
             foreach (var item in applied)
             {
                 DebloatStatus.Text = $"Desfazendo: {item.Title}…";
-                await Task.Run(item.UndoNow);
+                var result = await Task.Run(item.UndoNow);
                 item.Refresh();
+                if (result.Error != null) errors.Add($"{item.Title}: {result.Error}");
+                else if (result.Exact) exact++;
+                else fallback++;
             }
         }
         finally
@@ -163,7 +168,13 @@ public partial class MainWindow
             _debloatBusy = false;
             UpdateDebloatSummary();
         }
-        DebloatStatus.Text = $"{applied.Count} ajuste(s) voltaram ao padrão do Windows.";
+
+        var parts = new List<string>();
+        if (exact > 0) parts.Add($"{exact} voltaram ao estado original");
+        if (fallback > 0) parts.Add($"{fallback} voltaram ao padrão do Windows (o valor anterior não estava guardado)");
+        DebloatStatus.Text = errors.Count == 0
+            ? string.Join(" · ", parts) + "."
+            : string.Join(" · ", parts) + $". {errors.Count} com problema: {string.Join(" · ", errors.Take(3))}";
     }
 
     private async void DebloatUndo_Click(object sender, RoutedEventArgs e)
@@ -174,9 +185,13 @@ public partial class MainWindow
         try
         {
             DebloatStatus.Text = $"Desfazendo: {item.Title}…";
-            await Task.Run(item.UndoNow);
+            var result = await Task.Run(item.UndoNow);
             item.Refresh();
-            DebloatStatus.Text = $"“{item.Title}” voltou ao padrão do Windows.";
+            DebloatStatus.Text = result.Error != null
+                ? $"“{item.Title}”: parte não voltou — {result.Error}"
+                : result.Exact
+                    ? $"“{item.Title}” voltou ao estado original."
+                    : $"“{item.Title}” voltou ao padrão do Windows (o valor anterior não estava guardado).";
         }
         finally
         {

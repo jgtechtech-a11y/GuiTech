@@ -155,6 +155,7 @@ public partial class MainWindow
     private int? SavePcScore(PcCheckReport report)
     {
         if (report.Score is not { } score) return null;
+        if (!score.HasEnoughData) return null; // avaliação inconclusiva não entra no histórico como se fosse nota
         var history = _settings.PcScoreHistory;
         int? previous = history.Count > 0 ? history[^1].Score : null;
         history.Add(new PcScoreRecord(DateTime.Now, score.Overall));
@@ -178,9 +179,20 @@ public partial class MainWindow
         }
 
         PcScoreRow.Visibility = Visibility.Visible;
+        PcScoreParts.ItemsSource = score.Parts;
+
+        if (!score.HasEnoughData)
+        {
+            // Sem dados suficientes não há nota: mostra a cobertura em vez de um "100" inventado.
+            PcScoreValue.Text = "—";
+            PcScoreVerdict.Text = " · avaliação inconclusiva";
+            PcScoreDelta.Text = score.CoverageText;
+            PcScoreDelta.ToolTip = "Rode a verificação com as leituras disponíveis para ter uma nota.";
+            return;
+        }
+
         PcScoreValue.Text = score.Overall.ToString();
         PcScoreVerdict.Text = $"/100 · {score.Verdict}";
-        PcScoreParts.ItemsSource = score.Parts;
 
         if (previous is int p)
         {

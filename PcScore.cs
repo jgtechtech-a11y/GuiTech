@@ -13,7 +13,19 @@ public sealed class PcScoreResult
     public int Overall { get; init; }
     public string Verdict { get; init; } = "";
 
-    public string Headline => $"{Overall}/100 · {Verdict}";
+    /// <summary>Quantas das 4 áreas (memória, armazenamento, temperatura, sistema) foram medidas de verdade.</summary>
+    public int MeasuredGroups { get; init; }
+
+    /// <summary>Com menos de 2 áreas medidas não dá para dar nota: a avaliação é inconclusiva.</summary>
+    public bool HasEnoughData => MeasuredGroups >= 2;
+
+    public string CoverageText => HasEnoughData
+        ? $"{MeasuredGroups} de 4 áreas medidas"
+        : MeasuredGroups == 0
+            ? "nenhuma área foi medida — avaliação inconclusiva"
+            : "só 1 de 4 áreas medidas — avaliação inconclusiva";
+
+    public string Headline => HasEnoughData ? $"{Overall}/100 · {Verdict}" : CoverageText;
     public PcScorePart? Weakest => Parts.Count == 0 ? null : Parts.MinBy(p => p.Score);
 }
 
@@ -34,6 +46,12 @@ public sealed record PcScoreInput
     public bool RebootPending { get; init; }
     public int Whea { get; init; }
     public int GpuResets { get; init; }
+
+    /// <summary>
+    /// Os dados de sistema (inicialização, dispositivos, segundo plano, travamentos) foram realmente
+    /// lidos? Sem isso a área não entra: ausência de dados não pode virar "PC saudável".
+    /// </summary>
+    public bool SystemDataKnown { get; init; }
 }
 
 /// <summary>
@@ -129,52 +147,56 @@ public static class PcScore
             parts.Add(new PcScorePart("Temperatura", temps.Min(x => x.Score),
                 string.Join(" · ", temps.Select(x => x.Detail))));
 
-        int system = 100;
-        var issues = new List<string>();
-        if (input.StartupBroken > 0)
+        if (input.SystemDataKnown)
         {
-            system -= Math.Min(30, 15 * input.StartupBroken);
-            issues.Add($"{input.StartupBroken} entrada(s) quebrada(s) na inicialização");
+            int system = 100;
+            var issues = new List<string>();
+            if (input.StartupBroken > 0)
+            {
+                system -= Math.Min(30, 15 * input.StartupBroken);
+                issues.Add($"{input.StartupBroken} entrada(s) quebrada(s) na inicialização");
+            }
+            if (input.StartupEnabled > 8)
+            {
+                system -= Math.Min(20, (input.StartupEnabled - 8) * 3);
+                issues.Add($"{input.StartupEnabled} programas abrem com o Windows");
+            }
+            if (input.ProblemDevices > 0)
+            {
+                system -= Math.Min(30, 10 * input.ProblemDevices);
+                issues.Add($"{input.ProblemDevices} dispositivo(s) sem driver");
+            }
+            if (input.RebootPending)
+            {
+                system -= 10;
+                issues.Add("reinício pendente");
+            }
+            if (input.Whea > 0)
+            {
+                system -= Math.Min(30, 15 * input.Whea);
+                issues.Add($"{input.Whea} erro(s) WHEA");
+            }
+            if (input.GpuResets > 0)
+            {
+                system -= Math.Min(20, 10 * input.GpuResets);
+                issues.Add($"{input.GpuResets} reinício(s) do driver de vídeo");
+            }
+            if (input.BackgroundApps > 4)
+            {
+                system -= Math.Min(20, (input.BackgroundApps - 4) * 5);
+                issues.Add($"{input.BackgroundApps} programas em segundo plano");
+            }
+            system = Math.Clamp(system, 10, 100);
+            parts.Add(new PcScorePart("Sistema", system,
+                issues.Count == 0 ? "Sem erros recentes e drivers em ordem" : string.Join(" · ", issues)));
         }
-        if (input.StartupEnabled > 8)
-        {
-            system -= Math.Min(20, (input.StartupEnabled - 8) * 3);
-            issues.Add($"{input.StartupEnabled} programas abrem com o Windows");
-        }
-        if (input.ProblemDevices > 0)
-        {
-            system -= Math.Min(30, 10 * input.ProblemDevices);
-            issues.Add($"{input.ProblemDevices} dispositivo(s) sem driver");
-        }
-        if (input.RebootPending)
-        {
-            system -= 10;
-            issues.Add("reinício pendente");
-        }
-        if (input.Whea > 0)
-        {
-            system -= Math.Min(30, 15 * input.Whea);
-            issues.Add($"{input.Whea} erro(s) WHEA");
-        }
-        if (input.GpuResets > 0)
-        {
-            system -= Math.Min(20, 10 * input.GpuResets);
-            issues.Add($"{input.GpuResets} reinício(s) do driver de vídeo");
-        }
-        if (input.BackgroundApps > 4)
-        {
-            system -= Math.Min(20, (input.BackgroundApps - 4) * 5);
-            issues.Add($"{input.BackgroundApps} programas em segundo plano");
-        }
-        system = Math.Clamp(system, 10, 100);
-        parts.Add(new PcScorePart("Sistema", system,
-            issues.Count == 0 ? "Sem erros recentes e drivers em ordem" : string.Join(" · ", issues)));
 
         int overall = parts.Count == 0 ? 0 : Round(parts.Average(p => p.Score));
         var result = new PcScoreResult
         {
             Overall = Math.Clamp(overall, 0, 100),
-            Verdict = VerdictFor(overall),
+            MeasuredGroups = parts.Count,
+            Verdict = parts.Count >= 2 ? VerdictFor(overall) : "Avaliação inconclusiva",
         };
         result.Parts.AddRange(parts);
         return result;

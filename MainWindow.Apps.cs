@@ -69,6 +69,7 @@ public partial class MainWindow
         foreach (var a in sel) a.Status = "Na fila.";
         int ok = 0, done = 0;
         var failed = new List<string>();
+        var unconfirmed = new List<string>();
         AppsProgress.ScaleX = 0;
 
         foreach (var app in sel)
@@ -78,10 +79,21 @@ public partial class MainWindow
             app.Status = "Instalando…";
             try
             {
-                var (success, msg) = await AppInstaller.InstallAsync(app, CancellationToken.None);
-                app.Status = msg;
-                if (success) { ok++; app.Selected = false; }
-                else failed.Add(app.Name);
+                var result = await AppInstaller.InstallAsync(app, CancellationToken.None);
+                app.Status = result.Message;
+                switch (result.Status)
+                {
+                    case InstallStatus.Confirmed:
+                        ok++;
+                        app.Selected = false;
+                        break;
+                    case InstallStatus.Inconclusive:
+                        unconfirmed.Add(app.Name);
+                        break;
+                    default:
+                        failed.Add(app.Name);
+                        break;
+                }
             }
             catch (Exception ex) { app.Status = $"Falhou: {ex.Message}"; failed.Add(app.Name); }
             done++;
@@ -92,8 +104,9 @@ public partial class MainWindow
         _appsBusy = false;
         BtnAppsInstall.Content = "Instalar selecionados";
         BtnAppsInstall.IsEnabled = true;
-        AppsStatus.Text = $"{ok} de {sel.Count} instalados." +
+        AppsStatus.Text = $"{ok} de {sel.Count} instalados e confirmados." +
                           (failed.Count > 0 ? $" Falharam: {string.Join(", ", failed)} (veja o motivo na lista)." : "") +
+                          (unconfirmed.Count > 0 ? $" Sem confirmação: {string.Join(", ", unconfirmed)}." : "") +
                           (_appsStop ? " Instalação interrompida." : "");
     }
 }

@@ -509,7 +509,10 @@ public partial class MainWindow
             var info = await Task.Run(() => DriverManager.InspectBackup(folder));
             DrvBackupHint.Text = info.Headline;
             MessageBox.Show(this, info.Report, "Conferir backup dos drivers",
-                            MessageBoxButton.OK, info.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                            MessageBoxButton.OK,
+                            info.Ok && info.Integrity == DriverManager.BackupIntegrity.Complete
+                                ? MessageBoxImage.Information
+                                : MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {
@@ -528,10 +531,23 @@ public partial class MainWindow
             return;
         }
 
+        if (info.Integrity == DriverManager.BackupIntegrity.Incomplete)
+        {
+            // Backup furado: restaurar pode deixar dispositivo sem driver. Melhor refazer.
+            DrvBackupHint.Text = info.Headline;
+            MessageBox.Show(this, info.Report + "\n\nRestauração não recomendada: refaça o backup.",
+                            "Backup incompleto", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        string caveat = info.Integrity == DriverManager.BackupIntegrity.Inconclusive
+            ? "\n\nA integridade não pôde ser confirmada: continue apenas se confia nesta pasta."
+            : "";
+
         var answer = MessageBox.Show(this,
             $"Restaurar os drivers de:\n{info.Folder}\n\n{info.Headline}\n\n" +
             "O Windows vai instalar todos os pacotes .inf dessa pasta e pode substituir drivers atuais. " +
-            "Recomendado criar um ponto de restauração antes.\n\nContinuar?",
+            "Recomendado criar um ponto de restauração antes." + caveat + "\n\nContinuar?",
             "Restaurar drivers", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes) return;
 

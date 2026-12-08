@@ -124,7 +124,7 @@ public class DriverBackupTests
         try
         {
             Directory.CreateDirectory(Path.Combine(dir, "amdafd"));
-            File.WriteAllText(Path.Combine(dir, "amdafd", "amdafd.inf"), "inf");
+            File.WriteAllText(Path.Combine(dir, "amdafd", "amdafd.inf"), "[Version]\nSignature=\"$Windows NT$\"\n");
             File.WriteAllText(Path.Combine(dir, "amdafd", "amdafd.sys"), new string('x', 4096));
             File.WriteAllText(Path.Combine(dir, "backup-info.json"),
                 "{\"CriadoEm\":\"2026-12-04T22:41:58\",\"Computador\":\"DESKTOP-TESTE\"," +
@@ -151,13 +151,14 @@ public class DriverBackupTests
         try
         {
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "net.inf"), "inf");
+            File.WriteAllText(Path.Combine(dir, "net.inf"), "[Version]\nSignature=\"$Windows NT$\"\n");
 
             var info = DriverManager.InspectBackup(dir);
 
             Assert.True(info.Ok);
             Assert.Contains("Sem manifesto", info.Report);
-            Assert.Contains("pronto para restaurar", info.Headline);
+            Assert.Equal(DriverManager.BackupIntegrity.Inconclusive, info.Integrity);
+            Assert.Contains("restauração com ressalvas", info.Headline);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -186,7 +187,7 @@ public class DriverBackupTests
         try
         {
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "net.inf"), "inf");
+            File.WriteAllText(Path.Combine(dir, "net.inf"), "[Version]\nSignature=\"$Windows NT$\"\n");
             File.WriteAllText(Path.Combine(dir, "backup-info.json"),
                 "{\"Pacotes\":5,\"Dispositivos\":[]}");
 
@@ -195,6 +196,144 @@ public class DriverBackupTests
             Assert.True(info.Ok);
             Assert.Contains("manifesto divergente", info.Headline);
             Assert.Contains("Atenção", info.Report);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    private static string NovaPasta()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "gt-backup-integrity-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void InfValido(string dir, string nome = "net.inf")
+    {
+        File.WriteAllText(Path.Combine(dir, nome), "[Version]\nSignature=\"$Windows NT$\"\n");
+    }
+
+    [Fact]
+    public void Backup_com_manifesto_e_arquivos_conferidos_e_completo()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            InfValido(dir);
+            File.WriteAllText(Path.Combine(dir, "net.sys"), new string('x', 100));
+            long infBytes = new FileInfo(Path.Combine(dir, "net.inf")).Length;
+            File.WriteAllText(Path.Combine(dir, "backup-info.json"),
+                "{\"Pacotes\":1,\"Arquivos\":[{\"Caminho\":\"net.inf\",\"Bytes\":" + infBytes + "},{\"Caminho\":\"net.sys\",\"Bytes\":100}]}");
+
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.True(info.HasFileList);
+            Assert.Equal(DriverManager.BackupIntegrity.Complete, info.Integrity);
+            Assert.Contains("pronto para restaurar", info.Headline);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Inf_vazio_marca_backup_como_incompleto()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "vazio.inf"), "");
+            InfValido(dir, "bom.inf");
+            File.WriteAllText(Path.Combine(dir, "backup-info.json"), "{\"Pacotes\":2}");
+
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.Equal(DriverManager.BackupIntegrity.Incomplete, info.Integrity);
+            Assert.Contains("vazio.inf", string.Join(" ", info.Problems));
+            Assert.DoesNotContain("pronto para restaurar", info.Headline);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Arquivo_do_manifesto_ausente_e_incompleto()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            InfValido(dir);
+            long infBytes = new FileInfo(Path.Combine(dir, "net.inf")).Length;
+            File.WriteAllText(Path.Combine(dir, "backup-info.json"),
+                "{\"Pacotes\":1,\"Arquivos\":[{\"Caminho\":\"net.inf\",\"Bytes\":" + infBytes + "},{\"Caminho\":\"net.sys\",\"Bytes\":100}]}");
+
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.Equal(DriverManager.BackupIntegrity.Incomplete, info.Integrity);
+            Assert.Contains("net.sys", string.Join(" ", info.Problems));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Arquivo_com_tamanho_alterado_e_incompleto()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            InfValido(dir);
+            File.WriteAllText(Path.Combine(dir, "backup-info.json"),
+                "{\"Pacotes\":1,\"Arquivos\":[{\"Caminho\":\"net.inf\",\"Bytes\":999}]}");
+
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.Equal(DriverManager.BackupIntegrity.Incomplete, info.Integrity);
+            Assert.Contains("tamanho mudou", string.Join(" ", info.Problems));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Sem_manifesto_a_integridade_fica_inconclusiva()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            InfValido(dir);
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.Equal(DriverManager.BackupIntegrity.Inconclusive, info.Integrity);
+            Assert.Contains("com ressalvas", info.Headline);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Manifesto_com_pacotes_mas_sem_lista_de_arquivos_e_inconclusivo()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            InfValido(dir);
+            File.WriteAllText(Path.Combine(dir, "backup-info.json"), "{\"Pacotes\":1}");
+
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.False(info.HasFileList);
+            Assert.Equal(DriverManager.BackupIntegrity.Inconclusive, info.Integrity);
+            Assert.DoesNotContain("íntegro", info.Headline);
+            Assert.DoesNotContain("pronto para restaurar", info.Headline);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Inf_sem_secao_version_nao_e_pacote_valido()
+    {
+        string dir = NovaPasta();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "texto.inf"), "isso não é um driver");
+            var info = DriverManager.InspectBackup(dir);
+
+            Assert.Equal(DriverManager.BackupIntegrity.Incomplete, info.Integrity);
+            Assert.Contains("[Version]", string.Join(" ", info.Problems));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

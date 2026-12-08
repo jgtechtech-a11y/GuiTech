@@ -830,6 +830,37 @@ public static class DriverManager
                                     (detail.Length > 0 ? " " + FirstLines(detail, 2) : ""));
         }
 
+        // O pnputil avisando falha = backup incompleto, nunca "concluído".
+        if (p.ExitCode != 0)
+        {
+            string detail = FirstLines(err.ToString(), 2);
+            return (false, $"O Windows interrompeu a exportação (código {p.ExitCode}). {drivers} pacote(s) chegaram a ser " +
+                           $"copiados para {dir}, mas o backup NÃO está completo." +
+                           (detail.Length > 0 ? " " + detail : ""));
+        }
+
+        // Confere a estrutura real do que foi exportado e guarda a lista de arquivos no manifesto,
+        // para a conferência posterior provar que nada sumiu nem mudou de tamanho.
+        var files = new List<object>();
+        var problems = new List<string>();
+        long size = 0;
+        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            long len = 0;
+            try { len = new FileInfo(f).Length; } catch { }
+            size += len;
+            files.Add(new { Caminho = Relative(dir, f), Bytes = len });
+
+            if (!f.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)) continue;
+            if (len == 0) problems.Add(Relative(dir, f) + ": arquivo INF vazio");
+            else if (!InfLooksValid(f)) problems.Add(Relative(dir, f) + ": INF sem a seção [Version]");
+        }
+
+        if (problems.Count > 0)
+            return (false, $"A exportação terminou, mas {problems.Count} pacote(s) ficaram inválidos ({problems[0]}). " +
+                           $"O backup em {dir} está incompleto.");
+
+        bool manifestOk = true;
         // Lista dos dispositivos no momento do backup: ajuda a saber o que reinstalar depois de formatar.
         try
         {
@@ -842,30 +873,23 @@ public static class DriverManager
                 Computador = Environment.MachineName,
                 Windows = RuntimeInformation.OSDescription,
                 Pacotes = drivers,
+                ExportExitCode = p.ExitCode,
+                Completo = true,
+                Arquivos = files,
                 Dispositivos = installed,
             };
             string json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
             await File.WriteAllTextAsync(Path.Combine(dir, "backup-info.json"), json, ct);
         }
-        catch { } // o backup dos drivers vale mesmo sem a lista
+        catch { manifestOk = false; } // os drivers estão lá, mas a integridade futura fica limitada
 
         try { await File.WriteAllTextAsync(Path.Combine(dir, "LEIA-ME.txt"), BackupReadme(dir, drivers), ct); }
         catch { }
 
-        long size = 0;
-        try
-        {
-            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                try { size += new FileInfo(f).Length; } catch { }
-        }
-        catch { }
-
         string sizeText = new DriverBackup(dir, DateTime.Now, drivers, size).SizeText;
-        string warning = p.ExitCode != 0
-            ? $" Atenção: o Windows respondeu com código {p.ExitCode} — o backup pode estar incompleto."
-            : "";
-        return (true, $"{drivers} driver(s) salvos ({sizeText}) em {dir}. Para voltar atrás depois de formatar, " +
-                      "use RESTAURAR DE UMA PASTA (ou o LEIA-ME da pasta)." + warning);
+        return (true, $"{drivers} driver(s) salvos e conferidos ({sizeText}) em {dir}. Para voltar atrás depois de formatar, " +
+                      "use RESTAURAR DE UMA PASTA (ou o LEIA-ME da pasta)." +
+                      (manifestOk ? "" : " Atenção: o manifesto não pôde ser gravado — a conferência de integridade ficará limitada."));
     }
 
     private static string BackupReadme(string dir, int drivers)
@@ -940,17 +964,46 @@ public static class DriverManager
         return list.OrderByDescending(b => b.When).ToList();
     }
 
+    /// <summary>Estado do backup: completo, incompleto, inválido ou sem como concluir a integridade.</summary>
+    public enum BackupIntegrity { Complete, Incomplete, Invalid, Inconclusive }
+
     /// <summary>Conferência de uma pasta de backup: só lê, não instala nem altera nada.</summary>
     public sealed record DriverBackupInspection(
         string Folder, int Packages, long SizeBytes, DateTime? When,
         string Machine, string Windows, int? DeclaredPackages, int? DeclaredDevices, string? Error)
     {
+        /// <summary>Problemas estruturais encontrados (INF vazio, sem [Version], arquivo do manifesto faltando…).</summary>
+        public IReadOnlyList<string> Problems { get; init; } = Array.Empty<string>();
+
+        /// <summary>O manifesto traz a lista de arquivos com tamanhos (só backups novos). Sem ela não há prova de completude.</summary>
+        public bool HasFileList { get; init; }
+
         public bool Ok => Error == null && Packages > 0;
+
+        public BackupIntegrity Integrity =>
+            !Ok ? BackupIntegrity.Invalid
+            : Problems.Count > 0 ? BackupIntegrity.Incomplete
+            : DeclaredPackages == null || !HasFileList ? BackupIntegrity.Inconclusive // sem lista de arquivos não há prova de completude
+            : BackupIntegrity.Complete;
+
+        public string IntegrityText => Integrity switch
+        {
+            BackupIntegrity.Complete => "íntegro",
+            BackupIntegrity.Incomplete => "incompleto",
+            BackupIntegrity.Inconclusive => "integridade não confirmada",
+            _ => "inválido",
+        };
 
         public string Headline => !Ok
             ? (Error ?? "Nenhum pacote .inf encontrado.")
-            : $"{Packages} pacote(s) · {FormatSize(SizeBytes)}" +
-              (DeclaredPackages is int d && d != Packages ? " · manifesto divergente" : " · pronto para restaurar");
+            : $"{Packages} pacote(s) · {FormatSize(SizeBytes)} · " +
+              (DeclaredPackages is int d && d != Packages ? "manifesto divergente" : IntegrityText) +
+              (Integrity switch
+              {
+                  BackupIntegrity.Complete => " · pronto para restaurar",
+                  BackupIntegrity.Inconclusive => " · restauração com ressalvas",
+                  _ => " · restauração não recomendada",
+              });
 
         public string Report
         {
@@ -962,6 +1015,7 @@ public static class DriverManager
                 lines.Add($"Pasta: {Folder}");
                 lines.Add($"Pacotes .inf: {Packages}");
                 lines.Add($"Tamanho: {FormatSize(SizeBytes)}");
+                lines.Add($"Integridade: {IntegrityText}");
                 if (When is { } w) lines.Add($"Backup feito em: {w:dd/MM/yyyy HH:mm}");
                 if (Machine.Length > 0) lines.Add($"Computador: {Machine}");
                 if (Windows.Length > 0) lines.Add($"Windows: {Windows}");
@@ -969,8 +1023,13 @@ public static class DriverManager
                 if (DeclaredPackages is int declared && declared != Packages)
                     lines.Add($"Atenção: o manifesto diz {declared} pacote(s) e a pasta tem {Packages}. " +
                               "Algo foi alterado depois do backup.");
-                if (When == null)
-                    lines.Add("Sem manifesto: é um backup antigo ou a pasta foi montada à mão; os .inf ainda podem ser restaurados.");
+                foreach (var problem in Problems.Take(8)) lines.Add("Problema: " + problem);
+                if (Problems.Count > 8) lines.Add($"… e mais {Problems.Count - 8} problema(s).");
+                if (Integrity == BackupIntegrity.Inconclusive)
+                    lines.Add("Sem manifesto completo: os pacotes têm estrutura de driver, mas não há como provar " +
+                              "que nada foi apagado depois. Restaure por sua conta e risco.");
+                if (Integrity == BackupIntegrity.Incomplete)
+                    lines.Add("Este backup NÃO está completo: restaurar pode deixar dispositivos sem driver.");
 
                 lines.Add("");
                 lines.Add("Nada foi instalado: esta conferência é somente leitura.");
@@ -989,12 +1048,19 @@ public static class DriverManager
 
         int packages = 0;
         long size = 0;
+        var problems = new List<string>();
         try
         {
             foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
             {
-                try { size += new FileInfo(f).Length; } catch { }
-                if (f.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)) packages++;
+                long len = 0;
+                try { len = new FileInfo(f).Length; size += len; } catch { }
+                if (!f.EndsWith(".inf", StringComparison.OrdinalIgnoreCase)) continue;
+                packages++;
+
+                // Estrutura mínima de um pacote de driver: INF com conteúdo e seção [Version].
+                if (len == 0) problems.Add(Relative(dir, f) + ": arquivo INF vazio");
+                else if (!InfLooksValid(f)) problems.Add(Relative(dir, f) + ": INF sem a seção [Version]");
             }
         }
         catch (Exception ex)
@@ -1008,6 +1074,7 @@ public static class DriverManager
         DateTime? when = null;
         string machine = "", windows = "";
         int? declared = null, devices = null;
+        bool hasFileList = false;
         try
         {
             string manifest = Path.Combine(dir, "backup-info.json");
@@ -1021,11 +1088,50 @@ public static class DriverManager
                 if (root.TryGetProperty("Pacotes", out var p) && p.TryGetInt32(out var pn)) declared = pn;
                 if (root.TryGetProperty("Dispositivos", out var d) && d.ValueKind == JsonValueKind.Array)
                     devices = d.GetArrayLength();
+
+                // Backups novos trazem a lista de arquivos: dá para provar que nada sumiu nem mudou de tamanho.
+                if (root.TryGetProperty("Arquivos", out var files) && files.ValueKind == JsonValueKind.Array)
+                {
+                    hasFileList = files.GetArrayLength() > 0;
+                    foreach (var entry in files.EnumerateArray())
+                    {
+                        string? rel = entry.TryGetProperty("Caminho", out var cp) ? cp.GetString() : null;
+                        if (string.IsNullOrEmpty(rel)) continue;
+                        string full = Path.Combine(dir, rel);
+                        if (!File.Exists(full)) { problems.Add(rel + ": arquivo do backup ausente"); continue; }
+                        if (entry.TryGetProperty("Bytes", out var b) && b.TryGetInt64(out long expected))
+                        {
+                            long actual = new FileInfo(full).Length;
+                            if (actual != expected)
+                                problems.Add($"{rel}: tamanho mudou ({actual} ≠ {expected} bytes)");
+                        }
+                    }
+                }
             }
         }
         catch { } // manifesto ilegível não impede a conferência dos .inf
 
-        return new(dir, packages, size, when, machine, windows, declared, devices, null);
+        return new(dir, packages, size, when, machine, windows, declared, devices, null)
+        {
+            Problems = problems,
+            HasFileList = hasFileList,
+        };
+    }
+
+    private static string Relative(string root, string file) =>
+        file.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? file[root.Length..].TrimStart('\\', '/') : file;
+
+    /// <summary>INF de driver tem texto e a seção [Version] (sem exigir assinatura nem um .sys específico).</summary>
+    private static bool InfLooksValid(string file)
+    {
+        try
+        {
+            using var reader = new StreamReader(file);
+            char[] buffer = new char[65536];
+            int read = reader.ReadBlock(buffer, 0, buffer.Length);
+            return new string(buffer, 0, read).Contains("[Version]", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
     }
 
     /// <summary>

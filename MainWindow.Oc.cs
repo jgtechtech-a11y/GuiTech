@@ -486,6 +486,28 @@ public partial class MainWindow
             return false;
         }
 
+        string label = $"Perfil \"{profile.Name}\"";
+        string when = startup ? " ao abrir o Gui_Tech" : "";
+
+        // Valida o que veio do disco ANTES de prender à faixa: perfil incompleto/corrompido não é
+        // transformado em outro perfil pelo clamp — é recusado com o motivo na tela.
+        var validation = OcProfileStore.Validate(profile);
+        if (!validation.Valid)
+        {
+            OcProfileStatus.Text = $"{label} não foi aplicado{when}: {validation.Reason}.";
+            return false;
+        }
+
+        // Na aplicação automática, um perfil que não cabe nos limites desta placa não entra por clamp.
+        if (startup && OcProfileStore.OutOfRangeReason(profile,
+                (int)AmdCore.Minimum, (int)AmdCore.Maximum,
+                (int)AmdMem.Minimum, (int)AmdMem.Maximum,
+                (int)AmdPower.Minimum, (int)AmdPower.Maximum) is string foraDaFaixa)
+        {
+            OcProfileStatus.Text = $"{label} não foi aplicado{when}: {foraDaFaixa}. Revise e salve o perfil de novo.";
+            return false;
+        }
+
         int core = Od8Tuning.Fit(profile.Core, (int)AmdCore.Minimum, (int)AmdCore.Maximum);
         int mem = Od8Tuning.Fit(profile.Mem, (int)AmdMem.Minimum, (int)AmdMem.Maximum);
         int power = Od8Tuning.Fit(profile.Power, (int)AmdPower.Minimum, (int)AmdPower.Maximum);
@@ -494,9 +516,6 @@ public partial class MainWindow
         AmdMem.Value = mem;
         AmdPower.Value = power;
         UpdateAmdLabels();
-
-        string label = $"Perfil \"{profile.Name}\"";
-        string when = startup ? " ao abrir o Gui_Tech" : "";
 
         // Já está na placa (caso típico de abrir o app de novo no mesmo dia): não escreve de novo.
         bool same = AmdGpuFan.Core() is { } c0 && c0.Current == core

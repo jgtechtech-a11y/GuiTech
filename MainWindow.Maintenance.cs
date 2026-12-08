@@ -194,7 +194,7 @@ public partial class MainWindow
     }
 
     private async void BtnChkdskScan_Click(object sender, RoutedEventArgs e) =>
-        await RunRepair($"CHKDSK {_maintDrive}: · verificar disco", SystemRepair.ScriptChkdsk(_maintDrive, false));
+        await RunRepair($"CHKDSK {SystemRepair.NormalizeDrive(_maintDrive)} · verificar disco", SystemRepair.ScriptChkdsk(_maintDrive, false));
 
     private async void BtnChkdskFix_Click(object sender, RoutedEventArgs e)
     {
@@ -206,7 +206,7 @@ public partial class MainWindow
             "Continuar?",
             "Gui_Tech · Manutenção", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes) return;
-        await RunRepair($"CHKDSK {_maintDrive}: · reparar", SystemRepair.ScriptChkdsk(_maintDrive, true));
+        await RunRepair($"CHKDSK {SystemRepair.NormalizeDrive(_maintDrive)} · reparar", SystemRepair.ScriptChkdsk(_maintDrive, true));
     }
 
     private void BtnMaintCancel_Click(object sender, RoutedEventArgs e)
@@ -246,7 +246,9 @@ public partial class MainWindow
         if (result.Cancelled)
         {
             MaintState.Text = "cancelado";
-            MaintLine("=== Cancelado pelo usuário (o Windows pode ter ficado no meio do reparo; rode de novo). ===");
+            MaintLine(result.ForcedStop
+                ? "=== Cancelado: a ferramenta não respondeu ao Ctrl+C e foi encerrada. O reparo pode ter ficado incompleto — rode de novo. ==="
+                : "=== Cancelado pelo usuário: a ferramenta foi interrompida com Ctrl+C. Se o reparo estava no meio, rode de novo. ===");
         }
         else if (result.Error != null)
         {

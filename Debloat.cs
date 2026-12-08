@@ -5,6 +5,9 @@ using Microsoft.Win32;
 
 namespace GuiTech;
 
+/// <summary>Resultado do desfazer: se voltou ao estado original guardado e o que ficou de fora.</summary>
+public sealed record DebloatUndoResult(bool Exact, string? Error);
+
 /// <summary>Um ajuste do debloat: mostra o estado atual, aplica e desfaz (volta ao padrão do Windows).</summary>
 public sealed class DebloatItem : INotifyPropertyChanged
 {
@@ -21,7 +24,8 @@ public sealed class DebloatItem : INotifyPropertyChanged
 
     internal Func<bool> Read { get; init; } = () => false;
     internal Func<string?> Apply { get; init; } = () => null;
-    internal Action Undo { get; init; } = () => { };
+    /// <summary>Desfaz e informa se voltou ao original e o que ficou de fora.</summary>
+    internal Func<DebloatUndoResult> Undo { get; init; } = () => new(true, null);
 
     public bool IsChecked
     {
@@ -62,7 +66,7 @@ public sealed class DebloatItem : INotifyPropertyChanged
     };
 
     public bool HasNote => Note.Length > 0;
-    public string UndoTip => CanUndo ? "Volta este ajuste ao padrão do Windows" : "Não dá para desfazer: os apps voltam pela Microsoft Store";
+    public string UndoTip => CanUndo ? "Desfaz o ajuste: com o original guardado, volta exatamente ao que era antes" : "Não dá para desfazer: os apps voltam pela Microsoft Store";
 
     public void Refresh()
     {
@@ -73,7 +77,7 @@ public sealed class DebloatItem : INotifyPropertyChanged
     }
 
     internal string? ApplyNow() => Apply();
-    internal void UndoNow() => Undo();
+    internal DebloatUndoResult UndoNow() => Undo();
 
     private void Changed(string p) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(p));
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -132,14 +136,16 @@ public static class DebloatCatalog
             Read = () => TelemetryOps.All(OpOk),
             Apply = () =>
             {
+                DebloatBackup.Capture("telemetry", TelemetryOps.Select(o => (o.Hive, o.Path, o.Name)));
                 var err = ApplyOps(TelemetryOps);
                 Service("stop", "DiagTrack");
                 return err;
             },
             Undo = () =>
             {
-                UndoOps(TelemetryOps);
+                var result = RestoreOps("telemetry", TelemetryOps);
                 Service("start", "DiagTrack");
+                return result;
             },
         },
         Reg("suggestions", Privacy, Rec, "Sugestões, anúncios e dicas do Windows",
@@ -235,8 +241,15 @@ public static class DebloatCatalog
             Title = "Página inicial das Configurações",
             Description = "Abre as Configurações direto na última página usada, sem a vitrine com recomendações e anúncios.",
             Read = () => GetStr(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility") == "hide:home",
-            Apply = () => { SetStr(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility", "hide:home"); return null; },
-            Undo = () => DelValue(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility"),
+            Apply = () =>
+            {
+                DebloatBackup.Capture("settingshome", new[] { (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility") });
+                SetStr(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility", "hide:home");
+                return null;
+            },
+            Undo = () => DebloatBackup.Has("settingshome")
+                ? new DebloatUndoResult(true, DebloatBackup.Restore("settingshome"))
+                : new DebloatUndoResult(false, Legacy(() => DelValue(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility"))),
         },
         Reg("taskbarleft", Ui, Opt, "Barra de tarefas alinhada à esquerda",
             "Volta o menu Iniciar e os ícones para a esquerda, como no Windows 10.",
@@ -253,14 +266,18 @@ public static class DebloatCatalog
             Read = () => GetStr(Registry.CurrentUser, ContextMenuKey, "") == "",
             Apply = () =>
             {
+                DebloatBackup.Capture("contextmenu", new[]
+                {
+                    (Registry.CurrentUser, ContextMenuKey, ""),
+                    (Registry.CurrentUser, ContextMenuParent, ""),
+                });
                 using var k = Registry.CurrentUser.CreateSubKey(ContextMenuKey);
                 k.SetValue("", "", RegistryValueKind.String);
                 return null;
             },
-            Undo = () =>
-            {
-                try { Registry.CurrentUser.DeleteSubKeyTree(ContextMenuParent, false); } catch { }
-            },
+            Undo = () => DebloatBackup.Has("contextmenu")
+                ? new DebloatUndoResult(true, DebloatBackup.Restore("contextmenu"))
+                : new DebloatUndoResult(false, Legacy(() => Registry.CurrentUser.DeleteSubKeyTree(ContextMenuParent, false))),
         },
         Reg("fileext", Ui, Opt, "Mostrar extensões de arquivo",
             "Mostra o tipo real de cada arquivo (.exe, .pdf, .jpg) no Explorador.",
@@ -296,7 +313,10 @@ public static class DebloatCatalog
             },
             Undo = () =>
             {
-                foreach (var (path, name) in TelemetryTasks) SetTask(path, name, true);
+                int fails = 0;
+                foreach (var (path, name) in TelemetryTasks)
+                    if (!SetTask(path, name, true)) fails++;
+                return new DebloatUndoResult(false, fails == 0 ? null : $"{fails} tarefa(s) não puderam ser reativadas");
             },
         },
         new DebloatItem
@@ -305,8 +325,15 @@ public static class DebloatCatalog
             Title = "Atalho das Teclas de Aderência",
             Description = "Desliga o atalho que ativa as Teclas de Aderência ao apertar Shift 5 vezes (aparece uma janela no meio do jogo).",
             Read = () => GetStr(Registry.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags") == "506",
-            Apply = () => { SetStr(Registry.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags", "506"); return null; },
-            Undo = () => SetStr(Registry.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags", "510"),
+            Apply = () =>
+            {
+                DebloatBackup.Capture("stickykeys", new[] { (Registry.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags") });
+                SetStr(Registry.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags", "506");
+                return null;
+            },
+            Undo = () => DebloatBackup.Has("stickykeys")
+                ? new DebloatUndoResult(true, DebloatBackup.Restore("stickykeys"))
+                : new DebloatUndoResult(false, Legacy(() => SetStr(Registry.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags", "510"))),
         },
         new DebloatItem
         {
@@ -323,7 +350,7 @@ public static class DebloatCatalog
                 RefreshBloatCount();
                 return err;
             },
-            Undo = () => { },
+            Undo = () => new DebloatUndoResult(true, null),
         },
         };
 
@@ -370,8 +397,13 @@ public static class DebloatCatalog
         {
             Id = id, Category = category, Level = level, Title = title, Description = description,
             Read = () => ops.All(OpOk),
-            Apply = () => ApplyOps(ops),
-            Undo = () => UndoOps(ops),
+            Apply = () =>
+            {
+                // Antes de escrever qualquer coisa, guarda o estado original (chave/valor/tipo/conteúdo).
+                DebloatBackup.Capture(id, ops.Select(o => (o.Hive, o.Path, o.Name)));
+                return ApplyOps(ops);
+            },
+            Undo = () => RestoreOps(id, ops),
         };
 
     /// <summary>Acrescenta aviso e a marca de "precisa reiniciar o Explorer" a um item já montado.</summary>
@@ -410,8 +442,22 @@ public static class DebloatCatalog
         return fails.Count == 0 ? null : $"{fails.Count} valor(es) recusados — {fails[0]}";
     }
 
-    private static void UndoOps(IEnumerable<RegOp> ops)
+    /// <summary>Com snapshot: restaura o original. Sem snapshot: padrão antigo, informado como tal.</summary>
+    private static DebloatUndoResult RestoreOps(string id, IEnumerable<RegOp> ops) =>
+        DebloatBackup.Has(id)
+            ? new DebloatUndoResult(true, DebloatBackup.Restore(id))
+            : new DebloatUndoResult(false, UndoOps(ops));
+
+    /// <summary>Sem snapshot (ajuste feito antes desta versão): aplica o padrão antigo e devolve o erro real.</summary>
+    private static string? Legacy(Action action)
     {
+        try { action(); return null; }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    private static string? UndoOps(IEnumerable<RegOp> ops)
+    {
+        var fails = new List<string>();
         foreach (var op in ops)
         {
             try
@@ -419,8 +465,9 @@ public static class DebloatCatalog
                 if (op.Off is int off) SetInt(op.Hive, op.Path, op.Name, off);
                 else DelValue(op.Hive, op.Path, op.Name);
             }
-            catch { }
+            catch (Exception ex) { fails.Add($"{op.Name}: {ex.Message}"); }
         }
+        return fails.Count == 0 ? null : string.Join(" · ", fails.Take(3));
     }
 
     // ------------------------------------------------------------------ registro: primitivas

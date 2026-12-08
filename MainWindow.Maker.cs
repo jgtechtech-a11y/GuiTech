@@ -166,9 +166,11 @@ public partial class MainWindow
         MakerIdeResult.Text = installed ? "Atualizando a Arduino IDE… (pode levar alguns minutos)" : "Instalando a Arduino IDE… (pode levar alguns minutos)";
         try
         {
-            var (ok, msg) = await AppInstaller.InstallAsync(app, CancellationToken.None, upgrade: installed);
+            var result = await AppInstaller.InstallAsync(app, CancellationToken.None, upgrade: installed);
             // "upgrade" sem versão nova responde com o código de "nada para atualizar"
-            MakerIdeResult.Text = installed && ok && msg != "Instalado." ? "A IDE já está na versão mais recente." : msg;
+            MakerIdeResult.Text = installed && result.Ok && result.Message == "Já estava instalado."
+                ? "A IDE já está na versão mais recente."
+                : result.Message;
         }
         catch (Exception ex) { MakerIdeResult.Text = $"Falhou: {ex.Message}"; }
         RefreshMakerIde();

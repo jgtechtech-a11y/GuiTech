@@ -237,18 +237,18 @@ public static class AmdGpuFan
             if (rc != 0) { error = $"O driver recusou a curva (código {rc})."; return false; }
 
             // Confere na leitura de volta: garante que a ventoinha realmente está sob nossa curva.
+            var indices = Enumerable.Range(CurveTemp1, CurveSpeed5 - CurveTemp1 + 1).ToArray();
+            var expected = indices.ToDictionary(i => i, i => set.Table[i].Value);
             var check = ReadCurrentLocked();
-            if (check == null) { error = "O driver aceitou, mas não devolveu a curva aplicada."; return false; }
-            for (int p = 0; p < 5; p++)
-            {
-                int t = CurveTemp1 + p * 2;
-                if (Math.Abs(check[t] - set.Table[t].Value) > 1 || Math.Abs(check[t + 1] - set.Table[t + 1].Value) > 1)
-                {
-                    error = "O driver não manteve os valores da curva.";
-                    return false;
-                }
-            }
-            return true;
+            if (ValuesMatch(check, expected)) return true;
+
+            // O driver escreveu algo que não confere: tenta voltar EXATAMENTE ao que estava antes
+            // (não ao padrão de fábrica) e só diz que restaurou se a leitura confirmar.
+            string applyError = check == null
+                ? "O driver aceitou, mas não devolveu a curva aplicada."
+                : "O driver não manteve os valores da curva.";
+            error = applyError + RollbackMessage(RollbackLocked(current, indices, out string rollbackError), rollbackError);
+            return false;
         }
     }
 
@@ -313,21 +313,28 @@ public static class AmdGpuFan
             if (rc != 0) { error = $"O driver recusou o ajuste (código {rc})."; return false; }
 
             // Confere na leitura de volta: garante que a placa está mesmo com os valores pedidos.
+            var indices = new[] { GfxClkMax, MemClock, PowerLimit };
+            var expected = new Dictionary<int, int> { [GfxClkMax] = core, [MemClock] = mem, [PowerLimit] = power };
             var check = ReadCurrentLocked();
-            if (check == null) { error = "O driver aceitou, mas não devolveu os valores aplicados."; return false; }
-            var kept = new List<string>();
-            if (Math.Abs(check[GfxClkMax] - core) > 1)
-                kept.Add($"clock da GPU (ficou em {check[GfxClkMax]} MHz)");
-            if (Math.Abs(check[MemClock] - mem) > 1)
-                kept.Add($"memória (ficou em {check[MemClock]} MHz)");
-            if (Math.Abs(check[PowerLimit] - power) > 1)
-                kept.Add($"energia (ficou em {check[PowerLimit]}%)");
-            if (kept.Count > 0)
+            if (ValuesMatch(check, expected)) return true;
+
+            string applyError;
+            if (check == null) applyError = "O driver aceitou, mas não devolveu os valores aplicados.";
+            else
             {
-                error = "O driver não manteve " + string.Join(", ", kept) + ".";
-                return false;
+                var kept = new List<string>();
+                if (Math.Abs(check[GfxClkMax] - core) > 1)
+                    kept.Add($"clock da GPU (ficou em {check[GfxClkMax]} MHz)");
+                if (Math.Abs(check[MemClock] - mem) > 1)
+                    kept.Add($"memória (ficou em {check[MemClock]} MHz)");
+                if (Math.Abs(check[PowerLimit] - power) > 1)
+                    kept.Add($"energia (ficou em {check[PowerLimit]}%)");
+                applyError = "O driver não manteve " + string.Join(", ", kept) + ".";
             }
-            return true;
+
+            // Falhou a aplicação: tenta restaurar os valores anteriores e informa os dois resultados.
+            error = applyError + RollbackMessage(RollbackLocked(current, indices, out string rollbackError), rollbackError);
+            return false;
         }
     }
 
@@ -360,6 +367,65 @@ public static class AmdGpuFan
     }
 
     // ------------------------------------------------------------------ interno
+
+    /// <summary>Confere os índices lidos contra os valores esperados (tolerância de 1, como antes).</summary>
+    public static bool ValuesMatch(int[]? actual, IReadOnlyDictionary<int, int> expected)
+    {
+        if (actual == null) return false;
+        foreach (var (index, value) in expected)
+        {
+            if (index < 0 || index >= actual.Length) return false;
+            if (Math.Abs(actual[index] - value) > 1) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Mensagem do rollback separada da falha de aplicação (nunca esconde a falha original).</summary>
+    private static string RollbackMessage(bool restored, string rollbackError) => restored
+        ? " Os valores anteriores foram restaurados e conferidos."
+        : " A restauração dos valores anteriores NÃO foi confirmada" +
+          (rollbackError.Length > 0 ? $": {rollbackError}." : ".");
+
+    /// <summary>
+    /// Regrava os valores que estavam na placa antes da tentativa (Requested=1, sem Reset de fábrica)
+    /// e confirma na leitura de volta. Só devolve true quando a restauração realmente se confirmou.
+    /// </summary>
+    private static bool RollbackLocked(int[] previous, IReadOnlyList<int> indices, out string error)
+    {
+        error = "";
+        try
+        {
+            var set = NewSet();
+            foreach (int i in indices)
+            {
+                if (i >= previous.Length) { error = "o estado anterior não tinha todos os valores"; return false; }
+                set.Table[i].Requested = 1;
+                set.Table[i].Value = previous[i];
+            }
+
+            var cur = new CurrentSetting { Count = _count, Table = new int[Max] };
+            Array.Copy(previous, cur.Table, Math.Min(previous.Length, Max));
+
+            int rc = ADL2_Overdrive8_Setting_Set(_context, _adapter, ref set, ref cur);
+            if (rc != 0) { error = $"o driver recusou a restauração (código {rc})"; return false; }
+
+            var check = ReadCurrentLocked();
+            if (check == null) { error = "o driver não devolveu os valores restaurados"; return false; }
+
+            var expected = indices.ToDictionary(i => i, i => previous[i]);
+            if (!ValuesMatch(check, expected))
+            {
+                error = "a leitura de volta ainda diverge do estado anterior";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
 
     private static Reading? Read(int index)
     {

@@ -55,4 +55,51 @@ public static class OcProfileStore
     /// <summary>O perfil corresponde aos três valores informados (para não reaplicar à toa)?</summary>
     public static bool Matches(OcProfile profile, int core, int memory, int power)
         => profile.Core == core && profile.Mem == memory && profile.Power == power;
+
+    // ------------------------------------------------------------------ validação
+
+    /// <summary>Por que um perfil não pode ser aplicado: campo ausente, valor inválido ou nada (válido).</summary>
+    public enum OcProfileIssue { None, MissingField, InvalidValue }
+
+    public readonly record struct OcProfileValidation(OcProfileIssue Issue, string Reason)
+    {
+        public bool Valid => Issue == OcProfileIssue.None;
+    }
+
+    /// <summary>
+    /// Valida o que veio do settings.json ANTES de qualquer clamp. Campos que o JSON não trouxe
+    /// chegam como 0: clock 0 MHz não existe, então é tratado como campo ausente — nunca como valor
+    /// utilizável. Um perfil inválido não é "consertado" pelo clamp: ele é recusado.
+    /// </summary>
+    public static OcProfileValidation Validate(OcProfile? profile)
+    {
+        if (profile == null) return new(OcProfileIssue.MissingField, "o perfil não existe mais");
+        if (string.IsNullOrWhiteSpace(profile.Name))
+            return new(OcProfileIssue.MissingField, "o perfil não tem nome");
+        if (profile.Core == 0) return new(OcProfileIssue.MissingField, "o clock da GPU não foi gravado no perfil");
+        if (profile.Mem == 0) return new(OcProfileIssue.MissingField, "o clock da memória não foi gravado no perfil");
+        if (profile.Core < 0 || profile.Mem < 0)
+            return new(OcProfileIssue.InvalidValue, "clock negativo não é um valor aplicável");
+        if (profile.Core > 100_000 || profile.Mem > 100_000)
+            return new(OcProfileIssue.InvalidValue, $"clock fora de qualquer faixa plausível ({profile.Core}/{profile.Mem} MHz)");
+        if (profile.Power is < -100 or > 100)
+            return new(OcProfileIssue.InvalidValue, $"limite de energia {profile.Power}% fora da faixa plausível (-100% a +100%)");
+        return new(OcProfileIssue.None, "");
+    }
+
+    /// <summary>
+    /// Motivo pelo qual o perfil não cabe nos limites que ESTA placa informa agora, ou null quando cabe.
+    /// Serve para a aplicação automática não transformar um perfil de outra realidade em outro perfil pelo clamp.
+    /// </summary>
+    public static string? OutOfRangeReason(OcProfile profile,
+        int coreMin, int coreMax, int memMin, int memMax, int powerMin, int powerMax)
+    {
+        if (profile.Core < coreMin || profile.Core > coreMax)
+            return $"clock da GPU {profile.Core} MHz fora da faixa desta placa ({coreMin}–{coreMax} MHz)";
+        if (profile.Mem < memMin || profile.Mem > memMax)
+            return $"clock da memória {profile.Mem} MHz fora da faixa desta placa ({memMin}–{memMax} MHz)";
+        if (profile.Power < powerMin || profile.Power > powerMax)
+            return $"limite de energia {profile.Power}% fora da faixa desta placa ({powerMin}% a {powerMax}%)";
+        return null;
+    }
 }

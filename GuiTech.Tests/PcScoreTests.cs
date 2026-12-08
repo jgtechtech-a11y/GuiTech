@@ -84,6 +84,7 @@ public class PcScoreTests
             DiskAlerts = 0,
             CpuTemp = 55,
             GpuTemp = 60,
+            SystemDataKnown = true,
         });
 
         Assert.Equal(new[] { "Memória", "Armazenamento", "Temperatura", "Sistema" },
@@ -117,7 +118,60 @@ public class PcScoreTests
     {
         var resultado = PcScore.Evaluate(new PcScoreInput { MemoryUsed = 0.5 });
         Assert.DoesNotContain(resultado.Parts, p => p.Name == "Temperatura");
+        // Sem leitura de sistema, a área também não entra (não é "saudável por ausência de dados").
+        Assert.DoesNotContain(resultado.Parts, p => p.Name == "Sistema");
+    }
+
+    [Fact]
+    public void Sem_nenhum_dado_a_avaliacao_e_inconclusiva()
+    {
+        var resultado = PcScore.Evaluate(new PcScoreInput());
+
+        Assert.False(resultado.HasEnoughData);
+        Assert.Equal(0, resultado.MeasuredGroups);
+        Assert.Empty(resultado.Parts);
+        Assert.Equal("Avaliação inconclusiva", resultado.Verdict);
+        Assert.DoesNotContain("Excelente", resultado.Headline);
+    }
+
+    [Fact]
+    public void So_memoria_medida_nao_gera_nota_excelente()
+    {
+        var resultado = PcScore.Evaluate(new PcScoreInput { MemoryUsed = 0.4 });
+
+        Assert.False(resultado.HasEnoughData);
+        Assert.Equal(1, resultado.MeasuredGroups);
+        Assert.NotEqual("Excelente", resultado.Verdict);
+        Assert.Contains("inconclusiva", resultado.CoverageText);
+    }
+
+    [Fact]
+    public void Cobertura_suficiente_preserva_a_logica_de_nota()
+    {
+        var resultado = PcScore.Evaluate(new PcScoreInput
+        {
+            MemoryUsed = 0.4,
+            CacheBytes = 0,
+            SystemFreeRatio = 0.5,
+            DiskHealthKnown = true,
+            CpuTemp = 55,
+            GpuTemp = 60,
+            SystemDataKnown = true,
+        });
+
+        Assert.True(resultado.HasEnoughData);
+        Assert.Equal(4, resultado.MeasuredGroups);
+        Assert.Equal(100, resultado.Overall);
+        Assert.Equal("Excelente", resultado.Verdict);
+    }
+
+    [Fact]
+    public void Sistema_medido_entra_mesmo_sem_outras_leituras()
+    {
+        var resultado = PcScore.Evaluate(new PcScoreInput { SystemDataKnown = true, ProblemDevices = 1 });
+
         Assert.Contains(resultado.Parts, p => p.Name == "Sistema");
+        Assert.False(resultado.HasEnoughData); // só 1 área medida continua inconclusivo
     }
 
     [Theory]
