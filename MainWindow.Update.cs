@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace GuiTech;
@@ -149,17 +150,122 @@ public partial class MainWindow
 
     private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
     {
-        // Verifica se há atualização e, se encontrar, mostra o banner com o botão de atualizar.
         BtnCheckUpdate.Content = "Verificando…";
         BtnCheckUpdate.IsEnabled = false;
         try
         {
-            CheckUpdate();
+            var info = await UpdateChecker.CheckAsync();
+            if (info == null || !info.HasUpdate)
+            {
+                // Já está atualizado
+                MessageBox.Show(this,
+                    "O Gui_Tech já está na versão mais recente.",
+                    "Verificar atualização",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            // Tem atualização: iniciar download e instalação automática
+            _update = info;
+            _installed = UpdateInstaller.IsInstalled();
+
+            if (!_installed)
+            {
+                // Versão portátil: não dá para instalar automaticamente
+                MessageBox.Show(this,
+                    $"Versão {info.Version.TrimStart('v', 'V')} disponível, mas este programa está rodando como arquivo solto. Baixe o instalador pelo navegador.",
+                    "Verificar atualização",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                OpenReleasePage();
+                return;
+            }
+
+            // Iniciar download e instalação automática
+            await IniciarAtualizacao(info);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                $"Não foi possível verificar atualização: {ex.Message}",
+                "Verificar atualização",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
             BtnCheckUpdate.IsEnabled = true;
             BtnCheckUpdate.Content = "Verificar atualização";
+        }
+    }
+
+    private async Task IniciarAtualizacao(UpdateChecker.Info info)
+    {
+        string version = info.Version.TrimStart('v', 'V');
+        UpdateTitle.Text = $"Versão {version} disponível";
+        UpdateNotes.Text = string.IsNullOrWhiteSpace(info.Notes) ? "" : info.Notes;
+        UpdateBanner.Visibility = Visibility.Visible;
+
+        _updating = true;
+        BtnUpdate.IsEnabled = false;
+        BtnUpdateBrowser.IsEnabled = false;
+        BtnUpdate.Content = "Baixando…";
+        UpdateStatus.Visibility = Visibility.Visible;
+        UpdateProgressTrack.Visibility = Visibility.Visible;
+        UpdateProgress.ScaleX = 0;
+        UpdateStatus.Text = "Baixando o instalador…";
+
+        var progress = new Progress<double>(p =>
+        {
+            double value = Math.Clamp(p, 0, 1);
+            UpdateProgress.ScaleX = value;
+            UpdateStatus.Text = $"Baixando o instalador… {value * 100:0}%";
+        });
+
+        try
+        {
+            string setup = await UpdateInstaller.DownloadSetupAsync(info.Version, progress);
+
+            UpdateProgress.ScaleX = 1;
+            UpdateStatus.Text = "Baixado e conferido. Abrindo o instalador…";
+
+            var start = new ProcessStartInfo
+            {
+                FileName = setup,
+                Arguments = "/SILENT /CLOSEAPPLICATIONS /NORESTART /AUTO",
+                UseShellExecute = true,
+            };
+
+            using var setupProcess = Process.Start(start);
+            if (setupProcess == null)
+            {
+                RestoreUpdateButton();
+                UpdateStatus.Text = "Não consegui confirmar a abertura do instalador. Tente de novo ou baixe pelo navegador.";
+                return;
+            }
+
+            bool exitedEarly = await Task.Run(() => setupProcess.WaitForExit(3000));
+            if (exitedEarly)
+            {
+                RestoreUpdateButton();
+                UpdateTitle.Text = "Não foi possível atualizar agora";
+                UpdateStatus.Text = $"O instalador terminou antes de começar (código 0x{setupProcess.ExitCode:X}). " +
+                                    "Nada foi atualizado; tente de novo ou baixe pelo navegador.";
+                return;
+            }
+
+            UpdateStatus.Text = "Instalador aberto. O Gui_Tech vai fechar para concluir a atualização…";
+            Application.Current.Shutdown();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            RestoreUpdateButton();
+            UpdateStatus.Text = "Atualização cancelada. Nada foi alterado.";
+        }
+        catch (Exception ex)
+        {
+            RestoreUpdateButton();
+            UpdateTitle.Text = "Não foi possível atualizar agora";
+            UpdateProgressTrack.Visibility = Visibility.Collapsed;
+            UpdateStatus.Text = ex.Message + " Você pode baixar pelo navegador.";
         }
     }
 }

@@ -1,3 +1,13 @@
+## Novidades da v0.25.19.2 · Gui_Tech
+
+**Botão Verificar atualização melhorado**
+
+- Ao clicar em **Verificar atualização**, o programa procura por nova versão automaticamente.
+- Se já estiver atualizado: mostra mensagem "Já está na versão mais recente".
+- Se houver nova versão: faz o download do instalador e inicia a instalação automaticamente, sem precisar ir ao navegador.
+
+---
+
 ## Novidades da v0.25.19.1 · Gui_Tech
 
 **Correção de leitura da GPU no overlay**
