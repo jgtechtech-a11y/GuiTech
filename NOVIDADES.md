@@ -1,3 +1,17 @@
+## Novidades da v0.25.19.1 · Gui_Tech
+
+**Correção de leitura da GPU no overlay**
+
+- Corrigido o mostrador de uso da placa de vídeo no overlay de jogos, que podia ficar travado em 0% mesmo com o jogo rodando em ultra (ex.: Assassin's Creed Black Flag Resynced).
+- A leitura agora procura a GPU pelo tipo de hardware (NVIDIA ou AMD) e aceita nomes variantes do sensor de carga (`GPU Core`, `GPU Load`, `Load`…), em vez de exigir nomes exatos do WMI e do LibreHardwareMonitor.
+- Corrige principalmente placas AMD (RX 5000/6000/7000).
+
+**Botão Verificar atualização**
+
+- Novo botão de atualização na barra de título: clique para procurar por novas versões e instalar automaticamente.
+
+---
+
 ## Novidades da v0.25.19 · Gui_Tech
 
 **Imagem de fundo (nova página Aparência)**

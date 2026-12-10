@@ -146,4 +146,20 @@ public partial class MainWindow
         BtnUpdateBrowser.IsEnabled = true;
         BtnUpdate.Content = "Tentar de novo";
     }
+
+    private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        // Verifica se há atualização e, se encontrar, mostra o banner com o botão de atualizar.
+        BtnCheckUpdate.Content = "Verificando…";
+        BtnCheckUpdate.IsEnabled = false;
+        try
+        {
+            CheckUpdate();
+        }
+        finally
+        {
+            BtnCheckUpdate.IsEnabled = true;
+            BtnCheckUpdate.Content = "Verificar atualização";
+        }
+    }
 }

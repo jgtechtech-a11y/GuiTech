@@ -57,14 +57,57 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ leitura dos sensores
 
-    private SensorRow? GpuRow(SensorType type, string name, bool startsWith = false) =>
-        _gpus.Count == 0 ? null : _monitor.Rows.FirstOrDefault(r => r.Hardware == _gpus[0].Name && r.Type == type &&
-                                                                   (startsWith ? r.Name.StartsWith(name) : r.Name == name) && r.RawValue != null);
+    /// <summary>Encontra o nome do hardware de GPU principal (AMD ou NVIDIA) detectado pelo LibreHardwareMonitor.</summary>
+    private string? GpuHardwareName()
+    {
+        return _monitor.Rows.Where(r => r.HardwareType == HardwareType.GpuNvidia || r.HardwareType == HardwareType.GpuAmd)
+                            .Select(r => r.Hardware)
+                            .FirstOrDefault();
+    }
 
-    private uint? MainGpuClock(int nvmlType, string lhmName)
+    /// <summary>Busca um sensor de GPU sem exigir nome exato da placa ou do sensor.</summary>
+    private float? GpuRow(SensorType type, params string[] names)
+    {
+        if (_monitor.Rows.Count == 0) return null;
+        var hwName = GpuHardwareName();
+        if (hwName == null) return null;
+        // Primeiro tenta nome exato (rápido), depois variações.
+        foreach (var name in names)
+        {
+            var v = _monitor.Rows.FirstOrDefault(r => r.Hardware == hwName && r.Type == type &&
+                                                      r.Name == name && r.RawValue != null)?.RawValue;
+            if (v != null) return v;
+        }
+        // Depois tenta startsWith (mais abrangente).
+        foreach (var name in names)
+        {
+            var v = _monitor.Rows.FirstOrDefault(r => r.Hardware == hwName && r.Type == type &&
+                                                      r.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase) &&
+                                                      r.RawValue != null)?.RawValue;
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    private float? GpuRowStartsWith(SensorType type, params string[] names)
+    {
+        if (_monitor.Rows.Count == 0) return null;
+        var hwName = GpuHardwareName();
+        if (hwName == null) return null;
+        foreach (var name in names)
+        {
+            var v = _monitor.Rows.FirstOrDefault(r => r.Hardware == hwName && r.Type == type &&
+                                                      r.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase) &&
+                                                      r.RawValue != null)?.RawValue;
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    private uint? MainGpuClock(int nvmlType, params string[] lhmNames)
     {
         if (_gpus.Count > 0 && _gpus[0].NvmlHandle != IntPtr.Zero && Nvml.Clock(_gpus[0].NvmlHandle, nvmlType) is uint c) return c;
-        return GpuRow(SensorType.Clock, lhmName)?.RawValue is float v && v > 0 ? (uint)v : null;
+        return GpuRow(SensorType.Clock, lhmNames) is float v && v > 0 ? (uint)v : null;
     }
 
     /// <summary>VRAM usada e total em GB: NVML quando disponível, senão LibreHardwareMonitor (MB).</summary>
@@ -73,7 +116,7 @@ public partial class MainWindow
         if (_gpus.Count == 0) return null;
         if (_gpus[0].NvmlHandle != IntPtr.Zero && Nvml.MemoryInfo(_gpus[0].NvmlHandle) is Nvml.Memory m && m.Total > 0)
             return (m.Used / 1073741824.0, m.Total / 1073741824.0);
-        if (GpuRow(SensorType.SmallData, "GPU Memory Used")?.RawValue is float u && GpuRow(SensorType.SmallData, "GPU Memory Total")?.RawValue is float t && t > 0)
+        if (GpuRow(SensorType.SmallData, "GPU Memory Used", "Memory Used") is float u && GpuRow(SensorType.SmallData, "GPU Memory Total", "Memory Total") is float t && t > 0)
             return (u / 1024.0, t / 1024.0);
         return null;
     }
@@ -99,14 +142,14 @@ public partial class MainWindow
         var gpu = new List<string>();
         if (show.Contains("gpu_load")) gpu.Add(P(s.GpuLoad));
         if (show.Contains("gpu_temp")) gpu.Add(T(s.GpuTemp));
-        if (show.Contains("gpu_hotspot")) gpu.Add("HS " + T(GpuRow(SensorType.Temperature, "GPU Hot Spot")?.RawValue));
-        if (show.Contains("gpu_clock")) gpu.Add(MainGpuClock(Nvml.ClockGraphics, "GPU Core") is uint c ? $"{c} MHz" : "— MHz");
-        if (show.Contains("gpu_memclock")) gpu.Add(MainGpuClock(Nvml.ClockMem, "GPU Memory") is uint mc ? $"mem {mc} MHz" : "mem —");
+        if (show.Contains("gpu_hotspot")) gpu.Add("HS " + T(GpuRow(SensorType.Temperature, "GPU Hot Spot", "Hot Spot")));
+        if (show.Contains("gpu_clock")) gpu.Add(MainGpuClock(Nvml.ClockGraphics, "GPU Core", "Core Clock", "GPU Clock") is uint c ? $"{c} MHz" : "— MHz");
+        if (show.Contains("gpu_memclock")) gpu.Add(MainGpuClock(Nvml.ClockMem, "GPU Memory", "Memory Clock", "VRAM Clock") is uint mc ? $"mem {mc} MHz" : "mem —");
         if (show.Contains("gpu_power")) gpu.Add(MainGpuPower() is float w ? $"{w:0} W" : "— W");
-        if (show.Contains("gpu_volt")) gpu.Add(GpuRow(SensorType.Voltage, "GPU Core")?.RawValue is float v ? $"{v:0.000} V" : "— V");
+        if (show.Contains("gpu_volt")) gpu.Add(GpuRow(SensorType.Voltage, "GPU Core", "Core Voltage", "Voltage") is float v ? $"{v:0.000} V" : "— V");
         if (show.Contains("gpu_fan"))
-            gpu.Add(GpuRow(SensorType.Fan, "GPU Fan", true)?.RawValue is float rpm && rpm > 0 ? $"{rpm:0} RPM"
-                  : GpuRow(SensorType.Control, "GPU Fan", true)?.RawValue is float pct ? $"fan {pct:0}%" : "fan —");
+            gpu.Add(GpuRowStartsWith(SensorType.Fan, "GPU Fan", "Fan") is float rpm && rpm > 0 ? $"{rpm:0} RPM"
+                  : GpuRowStartsWith(SensorType.Control, "GPU Fan", "Fan Control") is float pct ? $"fan {pct:0}%" : "fan —");
         if (show.Contains("gpu_perfcap"))
         {
             // NVIDIA informa o motivo oficial (PerfCap). Nas outras placas mostramos o limitador
@@ -122,7 +165,7 @@ public partial class MainWindow
         var vr = MainGpuVram();
         if (show.Contains("vram_used")) vram.Add(vr is { } a ? $"{a.Used:0.0} GB" : "—");
         if (show.Contains("vram_pct")) vram.Add(P(s.VramPct));
-        if (show.Contains("vram_temp")) vram.Add(T(GpuRow(SensorType.Temperature, "GPU Memory")?.RawValue));
+        if (show.Contains("vram_temp")) vram.Add(T(GpuRow(SensorType.Temperature, "GPU Memory", "Memory")));
         Line("VRAM", vram);
 
         var cpu = new List<string>();
