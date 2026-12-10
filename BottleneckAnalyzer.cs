@@ -35,9 +35,30 @@ public static class BottleneckAnalyzer
         bool thermal = false;
         if (gpu != null)
         {
-            gpuLoad = rows.FirstOrDefault(r => r.Hardware == gpu.Name && r.Type == SensorType.Load && r.Name == "GPU Core")?.RawValue;
-            var temps = rows.Where(r => r.Hardware == gpu.Name && r.Type == SensorType.Temperature).ToList();
-            gpuTemp = (temps.FirstOrDefault(r => r.Name == "GPU Core") ?? temps.FirstOrDefault())?.RawValue;
+            // Procura o hardware de GPU mesmo que o nome não bata exatamente com o WMI.
+            // Procura sensores de carga com nomes variantes (GPU Core, Load, GPU Load…).
+            var gpuHardware = rows.Where(r => r.HardwareType == HardwareType.GpuNvidia || r.HardwareType == HardwareType.GpuAmd)
+                                  .Select(r => r.Hardware)
+                                  .Distinct()
+                                  .ToList();
+
+            foreach (var hw in gpuHardware)
+            {
+                if (gpuLoad == null)
+                    gpuLoad = rows.FirstOrDefault(r =>
+                        r.Hardware == hw &&
+                        r.Type == SensorType.Load &&
+                        (r.Name == "GPU Core" ||
+                         r.Name == "GPU Load" ||
+                         r.Name == "Load" ||
+                         r.Name.EndsWith("GPU Core", StringComparison.OrdinalIgnoreCase) ||
+                         r.Name.EndsWith("GPU Load", StringComparison.OrdinalIgnoreCase)))?.RawValue;
+
+                if (gpuTemp == null)
+                    gpuTemp = rows.Where(r => r.Hardware == hw && r.Type == SensorType.Temperature)
+                                  .Select(r => (float?)r.RawValue)
+                                  .FirstOrDefault(v => v > 0);
+            }
 
             if (gpu.NvmlHandle != IntPtr.Zero && Nvml.MemoryInfo(gpu.NvmlHandle) is Nvml.Memory mem && mem.Total > 0)
                 vramPct = 100.0 * mem.Used / mem.Total;
