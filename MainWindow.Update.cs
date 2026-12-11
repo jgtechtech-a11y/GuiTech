@@ -150,37 +150,55 @@ public partial class MainWindow
 
     private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
     {
-        BtnCheckUpdate.Content = "Verificando…";
+        if (_updating) return;
+
+        // O botão é só um ícone (fonte Segoe Fluent/MDL2): o Content nunca muda para texto,
+        // senão o glifo vira uma fileira de quadrados. O estado aparece no toast/banner.
         BtnCheckUpdate.IsEnabled = false;
+        Toast("Verificar atualização", "Procurando uma versão mais nova…", "\uE895", log: false);
         try
         {
-            var info = await UpdateChecker.CheckAsync();
-            if (info == null || !info.HasUpdate)
+            // Clique explícito: ignora o cache de 24 h e consulta a release agora.
+            var info = await UpdateChecker.CheckAsync(force: true);
+            if (info == null)
             {
-                // Já está atualizado
                 MessageBox.Show(this,
-                    "O Gui_Tech já está na versão mais recente.",
+                    "Não consegui verificar agora. Confira sua conexão com a internet e tente de novo.",
+                    "Verificar atualização",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (!info.HasUpdate)
+            {
+                Toast("Tudo em dia", $"Você já está na versão mais recente (v{AppVersion.Display}).", "\uE73E", log: false);
+                MessageBox.Show(this,
+                    $"O Gui_Tech já está atualizado.\n\nVersão atual: v{AppVersion.Display}",
                     "Verificar atualização",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            // Tem atualização: iniciar download e instalação automática
+            // Tem atualização: baixa e instala sozinho, sem precisar de outro clique.
+            string version = info.Version.TrimStart('v', 'V');
             _update = info;
             _installed = UpdateInstaller.IsInstalled();
 
             if (!_installed)
             {
-                // Versão portátil: não dá para instalar automaticamente
+                // Versão portátil: o Setup instalaria uma cópia nova em Program Files.
                 MessageBox.Show(this,
-                    $"Versão {info.Version.TrimStart('v', 'V')} disponível, mas este programa está rodando como arquivo solto. Baixe o instalador pelo navegador.",
+                    $"A versão {version} já está disponível.\n\n" +
+                    "Você está usando a versão portátil (sem instalação), então vou abrir a página para baixar o instalador.",
                     "Verificar atualização",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 OpenReleasePage();
                 return;
             }
 
-            // Iniciar download e instalação automática
+            // O progresso aparece no banner da Visão geral: leva o usuário para lá antes de baixar.
+            ShowPage("PageDash");
+            Toast("Atualização encontrada", $"Baixando a versão {version}…", "\uE895");
             await IniciarAtualizacao(info);
         }
         catch (Exception ex)
@@ -193,7 +211,6 @@ public partial class MainWindow
         finally
         {
             BtnCheckUpdate.IsEnabled = true;
-            BtnCheckUpdate.Content = "Verificar atualização";
         }
     }
 

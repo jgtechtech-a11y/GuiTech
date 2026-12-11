@@ -13,6 +13,6 @@ public partial class SplashWindow : Window
     {
         InitializeComponent();
         // Mesma fonte de versão do rodapé do menu: sempre a real do executável.
-        VersionText.Text = "v" + (System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "?");
+        VersionText.Text = "v" + AppVersion.Display;
     }
 }

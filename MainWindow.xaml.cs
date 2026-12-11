@@ -84,8 +84,7 @@ public partial class MainWindow : Window
         InitAppearance();
         UpdateThemeButton();
         ShowPage("PageDash");
-        SideVersion.Text = "v" + (System.Reflection.Assembly.GetEntryAssembly()?
-            .GetName().Version?.ToString(3) ?? "?"); // versão real do executável, sem texto fixo
+        SideVersion.Text = "v" + AppVersion.Display; // versão real do executável, sem texto fixo
 
         // Sensores: a lista começa vazia e é preenchida quando a detecção do hardware termina (LoadHardwareAsync).
         _monitor = new SensorMonitor();
@@ -336,9 +335,9 @@ public partial class MainWindow : Window
         DrivesSummary.Text = $"{_drives.Count} unidades · {DriveCard.Fmt(free)} livres de {DriveCard.Fmt(total)}";
     }
 
-    private void Toast(string title, string text, string icon)
+    private void Toast(string title, string text, string icon, bool log = true)
     {
-        AddEvent(icon, title, text.Split('\n')[0], "");
+        if (log) AddEvent(icon, title, text.Split('\n')[0], "");
         _toast ??= new ToastWindow();
         _toast.Notify(title, text, icon);
     }

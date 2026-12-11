@@ -32,8 +32,12 @@ public static class UpdateChecker
         DefaultRequestHeaders = { { "User-Agent", "GuiTech-UpdateChecker" } }
     };
 
-    /// <summary>Null = sem informação (repo não configurado, offline ou sem versão nova).</summary>
-    public static async Task<Info?> CheckAsync()
+    /// <summary>
+    /// Null = sem informação (repo não configurado, offline ou sem versão nova).
+    /// <paramref name="force"/> ignora o cache de 24 h — usado pelo botão "Verificar atualização",
+    /// em que o clique é uma ordem explícita para consultar a release agora.
+    /// </summary>
+    public static async Task<Info?> CheckAsync(bool force = false)
     {
         try
         {
@@ -55,7 +59,7 @@ public static class UpdateChecker
             if (Repo.Contains("SEU-USUARIO") || Repo.Split('/') is { Length: < 2 }) return null;
 
             var cachePath = Path.Combine(AppSettings.Folder, "update.json");
-            if (File.Exists(cachePath))
+            if (!force && File.Exists(cachePath))
             {
                 try
                 {

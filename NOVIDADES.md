@@ -1,3 +1,18 @@
+## Novidades da v0.25.19.4 · Gui_Tech
+
+**Botão Verificar atualização corrigido**
+
+- O botão da barra de título voltou a ser um ícone normal: ao clicar, ele não é mais trocado por texto (era o que fazia aparecer uma fileira de quadrados).
+- **Já atualizado:** mostra a mensagem "O Gui_Tech já está atualizado" com a versão atual na tela.
+- **Versão nova:** baixa o instalador e instala sozinho, sem precisar de outro clique nem abrir o navegador. O progresso aparece no banner da Visão geral.
+- O clique ignora o cache de 24 h e consulta a release na hora.
+
+**Versão correta no rodapé**
+
+- O rodapé e a tela de abertura agora mostram a versão completa (ex.: v0.25.19.4), em vez de cortar o último número.
+
+---
+
 ## Novidades da v0.25.19.2 · Gui_Tech
 
 **Botão Verificar atualização melhorado**

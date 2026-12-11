@@ -153,7 +153,7 @@ public partial class MainWindow
             {
                 Date = DateTime.Now,
                 Machine = Environment.MachineName,
-                AppVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "",
+                AppVersion = AppVersion.Display,
                 LogoBase64 = LoadLogoBase64(),
                 System = (InfoCategories.ItemsSource as IEnumerable<InfoNode> ?? Enumerable.Empty<InfoNode>())
                          .Select(ReportBuilder.ToNode).Where(n => n != null).Cast<ReportNode>().ToList(),
