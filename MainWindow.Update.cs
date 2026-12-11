@@ -171,7 +171,6 @@ public partial class MainWindow
 
             if (!info.HasUpdate)
             {
-                Toast("Tudo em dia", $"Você já está na versão mais recente (v{AppVersion.Display}).", "\uE73E", log: false);
                 MessageBox.Show(this,
                     $"O Gui_Tech já está atualizado.\n\nVersão atual: v{AppVersion.Display}",
                     "Verificar atualização",
