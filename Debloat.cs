@@ -266,6 +266,7 @@ public static class DebloatCatalog
             Read = () => GetStr(Registry.CurrentUser, ContextMenuKey, "") == "",
             Apply = () =>
             {
+                GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar o menu de contexto");
                 DebloatBackup.Capture("contextmenu", new[]
                 {
                     (Registry.CurrentUser, ContextMenuKey, ""),
@@ -499,18 +500,21 @@ public static class DebloatCatalog
 
     private static void SetInt(RegistryKey hive, string path, string name, int value)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar o debloat do Windows");
         using var k = hive.CreateSubKey(path, true) ?? throw new InvalidOperationException("sem acesso ao registro");
         k.SetValue(name, value, RegistryValueKind.DWord);
     }
 
     private static void SetStr(RegistryKey hive, string path, string name, string value)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar o debloat do Windows");
         using var k = hive.CreateSubKey(path, true) ?? throw new InvalidOperationException("sem acesso ao registro");
         k.SetValue(name, value, RegistryValueKind.String);
     }
 
     private static void DelValue(RegistryKey hive, string path, string name)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar o debloat do Windows");
         using var k = hive.OpenSubKey(path, true);
         k?.DeleteValue(name, false);
     }
@@ -633,6 +637,7 @@ public static class DebloatCatalog
 
     private static string? RemoveBloatApps()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Remover aplicativos pré-instalados");
         int failed = 0;
         bool any = false;
 

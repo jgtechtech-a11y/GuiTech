@@ -75,8 +75,9 @@ public static class GameArt
 {
     private static readonly string[] PortraitExts = { "p.png", "p.jpg", "p.jpeg", "p.webp", ".png", ".jpg", ".jpeg", ".webp" };
 
-    public static string CacheDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GuiTech", "capas");
+    public static string CacheDir => GuiTechTestIsolation.IsTestMode
+        ? Path.Combine(AppSettings.Folder, "capas")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GuiTech", "capas");
 
     /// <summary>Preenche o que já está no disco. Roda na thread de varredura (tudo é congelado antes de ir para a tela).</summary>
     public static void AssignLocal(IEnumerable<LibGame> games)

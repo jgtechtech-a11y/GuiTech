@@ -44,6 +44,7 @@ public static class DiskBench
 
     public static unsafe DiskBenchResult Run(string driveRoot, long fileMb, Action<string, double> progress, CancellationToken ct)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Executar benchmark de disco");
         long fileBytes = fileMb << 20;
         var di = new DriveInfo(driveRoot);
         if (di.TotalFreeSpace < fileBytes + (512L << 20))

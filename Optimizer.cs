@@ -262,6 +262,7 @@ public static class Optimizer
     /// </summary>
     public static CloseResult CloseApps(IEnumerable<BackgroundApp> apps)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Fechar programas");
         var closed = new List<string>();
         var notClosed = new List<string>();
         int session = Process.GetCurrentProcess().SessionId;
@@ -313,6 +314,7 @@ public static class Optimizer
     /// </summary>
     public static CleanupResult CleanMemory()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Limpar memória");
         long before = AvailableBytes();
         int trimmed = 0;
         int self = Environment.ProcessId;

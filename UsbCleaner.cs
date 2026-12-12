@@ -92,6 +92,7 @@ public static class UsbCleaner
     /// <summary>Remove os dispositivos (só os ausentes; conectados são ignorados por segurança).</summary>
     public static (int Removed, List<string> Failed) Remove(IEnumerable<string> instanceIds)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Remover dispositivos USB");
         var wanted = new HashSet<string>(instanceIds, StringComparer.OrdinalIgnoreCase);
         int removed = 0;
         var failed = new List<string>();
@@ -149,6 +150,7 @@ public static class UsbCleaner
     /// </summary>
     public static byte[] RebuildComDb()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar números de portas COM");
         using var k = Registry.LocalMachine.OpenSubKey(ArbiterKey, writable: true)
                       ?? throw new InvalidOperationException("Chave COM Name Arbiter não encontrada.");
         byte[] old = k.GetValue("ComDB") as byte[] ?? new byte[32];
@@ -161,6 +163,7 @@ public static class UsbCleaner
 
     public static void RestoreComDb(byte[] backup)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar números de portas COM");
         using var k = Registry.LocalMachine.OpenSubKey(ArbiterKey, writable: true)
                       ?? throw new InvalidOperationException("Chave COM Name Arbiter não encontrada.");
         k.SetValue("ComDB", backup, RegistryValueKind.Binary);

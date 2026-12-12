@@ -516,6 +516,7 @@ public static class PcCheck
     /// </summary>
     public static PcFixReport Fix(AppSettings settings, Action<string, double>? progress = null)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Corrigir o PC");
         var fix = new PcFixReport();
         void Step(double fraction, string text) => progress?.Invoke(text, fraction);
 

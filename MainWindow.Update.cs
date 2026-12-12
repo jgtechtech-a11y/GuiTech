@@ -215,6 +215,7 @@ public partial class MainWindow
 
     private async Task IniciarAtualizacao(UpdateChecker.Info info)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar atualização do Gui_Tech");
         string version = info.Version.TrimStart('v', 'V');
         UpdateTitle.Text = $"Versão {version} disponível";
         UpdateNotes.Text = string.IsNullOrWhiteSpace(info.Notes) ? "" : info.Notes;

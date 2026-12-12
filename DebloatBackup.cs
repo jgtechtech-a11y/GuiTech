@@ -24,8 +24,7 @@ public sealed record DebloatValueSnapshot(
 /// </summary>
 public static class DebloatBackup
 {
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GuiTech", "debloat-backup.json");
+    private static string FilePath => Path.Combine(AppSettings.Folder, "debloat-backup.json");
 
     private static readonly object Gate = new();
 
@@ -76,6 +75,7 @@ public static class DebloatBackup
 
     private static void SaveAll(Dictionary<string, List<DebloatValueSnapshot>> all)
     {
+        GuiTechTestIsolation.EnsureWritablePath(FilePath);
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(all, new JsonSerializerOptions { WriteIndented = true }));
     }
@@ -118,6 +118,7 @@ public static class DebloatBackup
     /// </summary>
     public static string? Restore(string itemId)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar o debloat do Windows");
         lock (Gate)
         {
             List<DebloatValueSnapshot> values;

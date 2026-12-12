@@ -42,8 +42,7 @@ public partial class MainWindow
     private bool BackgroundOn => BgLayer.Visibility == Visibility.Visible;
 
     /// <summary>Pasta das imagens copiadas (mesma pasta do settings.json).</summary>
-    private static string BackgroundFolder =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GuiTech");
+    private static string BackgroundFolder => AppSettings.Folder;
 
     private void InitAppearance()
     {

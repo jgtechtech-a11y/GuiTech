@@ -116,6 +116,7 @@ public static class StartupManager
 
     public static void SetEnabled(StartupEntry e, bool enabled)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar programas da inicialização");
         var data = new byte[12];
         data[0] = enabled ? (byte)2 : (byte)3;
         if (!enabled) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(data, 4);
@@ -128,6 +129,7 @@ public static class StartupManager
 
     public static StartupBackup Remove(StartupEntry e)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Remover programas da inicialização");
         StartupBackup b;
         if (e.Kind == "Folder")
         {
@@ -156,6 +158,7 @@ public static class StartupManager
 
     public static void Restore(StartupBackup b)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar programas da inicialização");
         if (b.Kind == "Folder")
         {
             if (b.Backup == null || b.Original == null || !File.Exists(b.Backup)) return;

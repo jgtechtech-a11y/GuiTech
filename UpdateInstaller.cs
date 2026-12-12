@@ -105,7 +105,9 @@ public static class UpdateInstaller
             ?? throw new InvalidOperationException(
                 $"A release {Tag(version)} não publicou o instalador {asset}.");
 
-        string folder = Path.Combine(Path.GetTempPath(), "GuiTech-update");
+        string folder = GuiTechTestIsolation.ResolveWritableDirectory(
+            Path.Combine(Path.GetTempPath(), "GuiTech-update"), "update");
+        GuiTechTestIsolation.EnsureWritablePath(folder);
         Directory.CreateDirectory(folder);
         string target = Path.Combine(folder, asset);
         CleanupOldSetups(folder, asset);

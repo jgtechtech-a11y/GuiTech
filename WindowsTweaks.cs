@@ -96,6 +96,7 @@ public static class WindowsTweaks
             Read = () => DxSettings().GetValueOrDefault("SwapEffectUpgradeEnable") == "1",
             Write = (on, s) =>
             {
+                GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar otimizações DirectX");
                 if (!s.TweakBackup.ContainsKey("windowed"))
                     s.TweakBackup["windowed"] = Registry.CurrentUser.OpenSubKey(DxPath)?.GetValue("DirectXUserGlobalSettings") as string ?? "<ausente>";
                 var d = DxSettings();
@@ -105,6 +106,7 @@ public static class WindowsTweaks
             },
             Restore = s =>
             {
+                GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar otimizações DirectX");
                 if (s.TweakBackup.GetValueOrDefault("windowed") is not string prev) return;
                 using var k = Registry.CurrentUser.CreateSubKey(DxPath);
                 if (prev == "<ausente>") k.DeleteValue("DirectXUserGlobalSettings", false);
@@ -178,6 +180,7 @@ public static class WindowsTweaks
 
     private static void SetDword(AppSettings s, string backupKey, RegistryKey hive, string path, string name, int value)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar ajustes do Windows");
         if (!s.TweakBackup.ContainsKey(backupKey))
             s.TweakBackup[backupKey] = ReadDword(hive, path, name)?.ToString() ?? "<ausente>";
         using var k = hive.CreateSubKey(path);
@@ -186,6 +189,7 @@ public static class WindowsTweaks
 
     private static void RestoreDword(AppSettings s, string backupKey, RegistryKey hive, string path, string name)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar ajustes do Windows");
         if (s.TweakBackup.GetValueOrDefault(backupKey) is not string prev) return;
         using var k = hive.CreateSubKey(path);
         if (prev == "<ausente>") k.DeleteValue(name, false);
@@ -209,6 +213,7 @@ public static class WindowsTweaks
 
     private static void ApplyMouse(string[] v)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar configurações do mouse");
         using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Mouse"))
         {
             k.SetValue("MouseSpeed", v[0]);
@@ -230,6 +235,9 @@ public static class WindowsTweaks
 
     private static string PowerCfg(string args)
     {
+        if (!args.StartsWith("/list", StringComparison.OrdinalIgnoreCase) &&
+            !args.StartsWith("/getactivescheme", StringComparison.OrdinalIgnoreCase))
+            GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar o plano de energia");
         var psi = new ProcessStartInfo("powercfg.exe", args)
         {
             RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true

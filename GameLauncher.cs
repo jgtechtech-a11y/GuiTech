@@ -76,6 +76,7 @@ public static class GameLauncher
     /// <summary>"Configurações gráficas" do Windows: alto desempenho (GPU dedicada) para este .exe. Remove a preferência quando desligado.</summary>
     public static void SetGpuPreference(string exe, bool high)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar preferência de GPU");
         using var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences");
         if (high) k.SetValue(exe, "GpuPreference=2;", RegistryValueKind.String);
         else if (k.GetValue(exe) is string v && v.StartsWith("GpuPreference=2", StringComparison.Ordinal)) k.DeleteValue(exe, false);
@@ -84,6 +85,7 @@ public static class GameLauncher
     /// <summary>Desativa as "otimizações de tela cheia" do Windows para este .exe (aba Compatibilidade).</summary>
     public static void SetDisableFso(string exe, bool disable)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar otimizações de tela cheia");
         const string flag = "DISABLEDXMAXIMIZEDWINDOWEDMODE";
         using var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers");
         var tokens = ((k.GetValue(exe) as string) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(t => t != "~").ToList();
@@ -97,6 +99,9 @@ public static class GameLauncher
 
     private static string PowerCfg(string args)
     {
+        if (!args.StartsWith("/list", StringComparison.OrdinalIgnoreCase) &&
+            !args.StartsWith("/getactivescheme", StringComparison.OrdinalIgnoreCase))
+            GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar o plano de energia");
         var psi = new ProcessStartInfo("powercfg.exe", args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         using var p = Process.Start(psi)!;
         string o = p.StandardOutput.ReadToEnd();

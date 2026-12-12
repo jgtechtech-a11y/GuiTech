@@ -82,9 +82,19 @@ public sealed class OcProfile
 /// <summary>Configurações em %AppData%\GuiTech. A chave da API é cifrada com DPAPI (só este usuário do Windows a lê).</summary>
 public sealed class AppSettings
 {
-    public static string Folder { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GuiTech");
+    public const string DataDirectoryEnvironmentVariable = "GUITECH_DATA_DIR";
+
+    public static string Folder { get; } = ResolveDataFolder(
+        Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+
     private static string FilePath => Path.Combine(Folder, "settings.json");
+
+    /// <summary>Diretório alternativo apenas para execuções de teste; o padrão continua %APPDATA%\GuiTech.</summary>
+    internal static string ResolveDataFolder(string? overrideDirectory, string defaultApplicationData)
+        => string.IsNullOrWhiteSpace(overrideDirectory)
+            ? Path.Combine(defaultApplicationData, "GuiTech")
+            : Path.GetFullPath(overrideDirectory);
 
     public string? HowManyFpsKeyProtected { get; set; }
 
@@ -187,6 +197,7 @@ public sealed class AppSettings
 
     public void Save()
     {
+        GuiTechTestIsolation.EnsureWritablePath(FilePath);
         Directory.CreateDirectory(Folder);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
     }
