@@ -171,6 +171,7 @@ public sealed class RamOptimizerPageController : IDisposable
         {
             SelectedProfile = profile;
             State.SelectedProfile = profile;
+            State.AppliedProfile = profile; // perfil aplicado fica visível no campo "APLICADO"
             _store.Save(State); // somente JSON; nenhuma configuração do Windows é alterada
             StartupGroups = BuildGroups(_startupItems, profile);
         }
@@ -178,6 +179,7 @@ public sealed class RamOptimizerPageController : IDisposable
         {
             SelectedProfile = previous;
             State.SelectedProfile = previousPersisted;
+            State.AppliedProfile = previousPersisted;
             throw;
         }
     }
