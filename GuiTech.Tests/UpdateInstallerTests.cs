@@ -263,6 +263,6 @@ public class UpdateInstallerTests
         Assert.True(File.Exists(exe), $"GuiTech.exe do build Debug não encontrado: {exe}");
         string? versao = UpdateInstaller.InternalVersion(exe);
         Assert.False(string.IsNullOrWhiteSpace(versao), "a versão interna do exe não pôde ser lida");
-        Assert.Equal("0.25.19.12", versao);
+        Assert.Equal("0.25.19.14", versao);
     }
 }
