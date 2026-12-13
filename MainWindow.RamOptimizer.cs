@@ -87,14 +87,16 @@ public partial class MainWindow
             RamPage.SelectProfile(profile);
             var perfil = RamProfiles.GetPolicy(profile).Title;
             RamLastResult.Text = $"Perfil {perfil} aplicado. O efeito ocorre ao reiniciar o computador.";
-            RamPageStatus.Text = $"Perfil {perfil} aplicado · efeito após reiniciar o PC.";
         }
         catch (Exception ex)
         {
             RamLastResult.Text = ex.Message;
             RamPageStatus.Text = "Falha ao aplicar perfil.";
+            UpdateRamOptimizerPage();
+            return;
         }
         UpdateRamOptimizerPage();
+        RamPageStatus.Text = $"Perfil {perfil} aplicado · efeito após reiniciar o PC.";
     }
 
     private async void RamRevert_Click(object sender, RoutedEventArgs e)
