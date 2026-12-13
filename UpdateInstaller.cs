@@ -111,12 +111,15 @@ public static class UpdateInstaller
     public static async Task<string> DownloadSetupAsync(
         string version, IProgress<double>? progress = null, CancellationToken ct = default)
     {
-        string asset = AssetName(version);
+        // Normaliza a versão (aceita "v0.25.19.7" ou "0.25.19.7") para comparar com a
+        // versão interna lida do instalador, que nunca traz o prefixo 'v'.
+        string cleanVersion = (version ?? "").Trim().TrimStart('v', 'V');
+        string asset = AssetName(cleanVersion);
 
         string sums;
         try
         {
-            sums = await Http.GetStringAsync(AssetUrl(version, SumsAsset), ct);
+            sums = await Http.GetStringAsync(AssetUrl(cleanVersion, SumsAsset), ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -150,7 +153,7 @@ public static class UpdateInstaller
 
         if (expectedHash == null)
             throw new InvalidOperationException(
-                $"A release {Tag(version)} não publicou o instalador {asset}.");
+                $"A release {Tag(cleanVersion)} não publicou o instalador {asset}.");
 
         string folder = GuiTechTestIsolation.ResolveWritableDirectory(
             Path.Combine(Path.GetTempPath(), "GuiTech-update"), "update");
@@ -159,7 +162,7 @@ public static class UpdateInstaller
         string target = Path.Combine(folder, actualAsset);
         CleanupOldSetups(folder, actualAsset);
 
-        using (var resp = await Http.GetAsync(AssetUrl(version, actualAsset), HttpCompletionOption.ResponseHeadersRead, ct))
+        using (var resp = await Http.GetAsync(AssetUrl(cleanVersion, actualAsset), HttpCompletionOption.ResponseHeadersRead, ct))
         {
             if (!resp.IsSuccessStatusCode)
                 throw new InvalidOperationException($"O download falhou (HTTP {(int)resp.StatusCode}).");
@@ -192,12 +195,12 @@ public static class UpdateInstaller
         // qualquer EXE da release.
         string? instalada = InternalVersion(target);
         if (string.IsNullOrEmpty(instalada) ||
-            !string.Equals(instalada, version, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(instalada, cleanVersion, StringComparison.OrdinalIgnoreCase))
         {
             try { File.Delete(target); } catch { /* fica para a limpeza do %TEMP% */ }
             throw new InvalidOperationException(
-                $"O instalador publicado na release {Tag(version)} tem versão interna " +
-                $"{(instalada ?? "<indeterminada>")}, esperada {version}. " +
+                $"O instalador publicado na release {Tag(cleanVersion)} tem versão interna " +
+                $"{(instalada ?? "<indeterminada>")}, esperada {cleanVersion}. " +
                 "Atualização cancelada para evitar instalar uma versão incorreta.");
         }
 
