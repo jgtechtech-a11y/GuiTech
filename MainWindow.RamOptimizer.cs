@@ -77,6 +77,51 @@ public partial class MainWindow
         if (_ramPageActive) UpdateRamOptimizerPage();
     }
 
+    private void RamApplyProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_ramPageActive) return;
+        var profile = RamPage.SelectedProfile;
+        RamPageStatus.Text = "Aplicando perfil…";
+        try
+        {
+            RamPage.SelectProfile(profile);
+            RamLastResult.Text = $"Perfil {RamProfiles.GetPolicy(profile).Title} aplicado.";
+            RamPageStatus.Text = $"Perfil {RamProfiles.GetPolicy(profile).Title} aplicado.";
+        }
+        catch (Exception ex)
+        {
+            RamLastResult.Text = ex.Message;
+            RamPageStatus.Text = "Falha ao aplicar perfil.";
+        }
+        UpdateRamOptimizerPage();
+    }
+
+    private async void RamRevert_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_ramPageActive) return;
+        var answer = MessageBox.Show(this,
+            "Reverter todas as alterações do perfil de RAM?\n\n" +
+            "Isso restaurará as entradas de inicialização que foram desativadas pelo RAM Optimizer. " +
+            "Nenhum programa será encerrado agora; o efeito vale para o próximo logon/reinicialização.",
+            "RAM OPTIMIZER · Confirmar reversão",
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+
+        RamPageStatus.Text = "Revertendo alterações…";
+        try
+        {
+            var result = await RamPage.RestoreAllChangesAsync(true);
+            RamLastResult.Text = result.Message;
+            RamPageStatus.Text = result.Message;
+        }
+        catch (Exception ex)
+        {
+            RamLastResult.Text = ex.Message;
+            RamPageStatus.Text = "Falha ao reverter alterações.";
+        }
+        UpdateRamOptimizerPage();
+    }
+
     private void RamProfile_Checked(object sender, RoutedEventArgs e)
     {
         if (_ramProfileUpdating || !_ramPageActive || sender is not RadioButton { Tag: string tag }) return;

@@ -220,6 +220,26 @@ public sealed class RamOptimizerPageController : IDisposable
         return await RunOperationAsync(() => _startupService.Restore(changeId, confirmed: true));
     }
 
+    public async Task<RamStartupOperationResult> RestoreAllChangesAsync(bool confirmed)
+    {
+        if (!confirmed)
+            return new(RamStartupOperationResultKind.Cancelled, "Restauração cancelada: não houve confirmação.");
+
+        var changes = State.Changes.ToList();
+        if (changes.Count == 0)
+            return new(RamStartupOperationResultKind.Restored, "Não há alterações para reverter.");
+
+        var lastResult = new RamStartupOperationResult(RamStartupOperationResultKind.Restored, "Todas as alterações foram revertidas.");
+        foreach (var change in changes)
+        {
+            lastResult = await RestoreChangeAsync(change.Id, true);
+            if (lastResult.Kind == RamStartupOperationResultKind.Failed ||
+                lastResult.Kind == RamStartupOperationResultKind.ExternalConflict)
+                break;
+        }
+        return lastResult;
+    }
+
     private async Task<RamStartupOperationResult> RunOperationAsync(Func<RamStartupOperationResult> operation)
     {
         if (Interlocked.Exchange(ref _operationBusy, 1) != 0)
