@@ -43,9 +43,10 @@ public static class UpdateInstaller
     {
         try
         {
-            return File.Exists(path)
-                ? (FileVersionInfo.GetVersionInfo(path).ProductVersion ?? "").Trim()
-                : null;
+            if (!File.Exists(path)) return null;
+            var pv = FileVersionInfo.GetVersionInfo(path).ProductVersion;
+            if (string.IsNullOrWhiteSpace(pv)) return null;
+            return pv.Trim();
         }
         catch
         {
