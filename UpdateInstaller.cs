@@ -44,7 +44,7 @@ public static class UpdateInstaller
         try
         {
             return File.Exists(path)
-                ? FileVersionInfo.GetVersionInfo(path).ProductVersion
+                ? (FileVersionInfo.GetVersionInfo(path).ProductVersion ?? "").Trim()
                 : null;
         }
         catch
