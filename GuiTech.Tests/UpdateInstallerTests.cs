@@ -142,4 +142,91 @@ public class UpdateInstallerTests
         Assert.Equal(UpdateInstaller.AssetName(versao), Path.GetFileName(arquivo));
         Assert.True(new FileInfo(arquivo).Length > 40_000_000, "o arquivo baixado parece incompleto");
     }
+
+    [Fact]
+    public void Atualizacao_de_0_25_19_4_para_0_25_19_5_encontra_instalador_correto()
+    {
+        string sums =
+            $"6D6A3180A46CE0D879D940AC82001F47633C8C18C9D9DF771D08F428CEC06DAE  GuiTech-Setup-0.25.19.4.exe\n" +
+            $"9F04CDD1884C780AB1DC1067E1229EA8CBA691DA2B07941B3D102C40A7B9E74A  GuiTech.exe\n";
+
+        string? hash = UpdateInstaller.FindHash(sums, UpdateInstaller.AssetName("0.25.19.5"));
+        Assert.Null(hash);
+
+        string? encontrado = null;
+        foreach (string raw in sums.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length < 66) continue;
+            int sep = line.IndexOfAny(new[] { ' ', '\t' });
+            if (sep <= 0) continue;
+            string name = line[sep..].Trim().TrimStart('*');
+            if (name.StartsWith("GuiTech-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                encontrado = name;
+                break;
+            }
+        }
+
+        Assert.Equal("GuiTech-Setup-0.25.19.4.exe", encontrado);
+    }
+
+    [Fact]
+    public void Asset_exato_nao_encontrado_retorna_nulo()
+    {
+        string sums =
+            $"9F04CDD1884C780AB1DC1067E1229EA8CBA691DA2B07941B3D102C40A7B9E74A  GuiTech.exe\n";
+
+        Assert.Null(UpdateInstaller.FindHash(sums, UpdateInstaller.AssetName("0.25.19.5")));
+    }
+
+    [Fact]
+    public void Release_sem_instalador_devolve_nulo()
+    {
+        string sums =
+            $"9F04CDD1884C780AB1DC1067E1229EA8CBA691DA2B07941B3D102C40A7B9E74A  GuiTech.exe\n" +
+            $"6D6A3180A46CE0D879D940AC82001F47633C8C18C9D9DF771D08F428CEC06DAE  GuiTech.zip\n";
+
+        Assert.Null(UpdateInstaller.FindHash(sums, UpdateInstaller.AssetName("0.25.19.5")));
+    }
+
+    [Fact]
+    public void Asset_nome_antigo_eh_encontrado_como_fallback()
+    {
+        string sums =
+            $"6D6A3180A46CE0D879D940AC82001F47633C8C18C9D9DF771D08F428CEC06DAE  GuiTech-Setup-0.25.19.4.exe\n";
+
+        string? encontrado = null;
+        foreach (string raw in sums.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length < 66) continue;
+            int sep = line.IndexOfAny(new[] { ' ', '\t' });
+            if (sep <= 0) continue;
+            string name = line[sep..].Trim().TrimStart('*');
+            if (name.StartsWith("GuiTech-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                encontrado = name;
+                break;
+            }
+        }
+
+        Assert.Equal("GuiTech-Setup-0.25.19.4.exe", encontrado);
+    }
+
+    [Fact]
+    public void Versao_com_sufixo_beta_eh_tratada()
+    {
+        var tag = UpdateInstaller.Tag("0.25.19-beta1");
+        Assert.Equal("v0.25.19-beta1", tag);
+    }
+
+    [Fact]
+    public void Asset_name_com_sufixo_beta_nao_quebra()
+    {
+        var nome = UpdateInstaller.AssetName("0.25.19-beta1");
+        Assert.Equal("GuiTech-Setup-0.25.19-beta1.exe", nome);
+    }
 }

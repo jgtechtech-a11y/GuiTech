@@ -101,18 +101,42 @@ public static class UpdateInstaller
                 "Não consegui baixar a lista de conferência (SHA256SUMS.txt) desta versão.", ex);
         }
 
-        string expected = FindHash(sums, asset)
-            ?? throw new InvalidOperationException(
+        // Tenta encontrar o asset pelo nome exato primeiro. Se não encontrar (ex.: release antiga
+        // publicada com nome diferente do padrão), procura por qualquer arquivo
+        // "GuiTech-Setup-*.exe" publicado na release.
+        string? expectedHash = FindHash(sums, asset);
+        string? actualAsset = asset;
+        if (expectedHash == null)
+        {
+            foreach (string raw in sums.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length < 66) continue;
+                int sep = line.IndexOfAny(new[] { ' ', '\t' });
+                if (sep <= 0) continue;
+                string name = line[sep..].Trim().TrimStart('*');
+                if (name.StartsWith("GuiTech-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                    name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    expectedHash = line[..sep].Trim().ToUpperInvariant();
+                    actualAsset = name;
+                    break;
+                }
+            }
+        }
+
+        if (expectedHash == null)
+            throw new InvalidOperationException(
                 $"A release {Tag(version)} não publicou o instalador {asset}.");
 
         string folder = GuiTechTestIsolation.ResolveWritableDirectory(
             Path.Combine(Path.GetTempPath(), "GuiTech-update"), "update");
         GuiTechTestIsolation.EnsureWritablePath(folder);
         Directory.CreateDirectory(folder);
-        string target = Path.Combine(folder, asset);
-        CleanupOldSetups(folder, asset);
+        string target = Path.Combine(folder, actualAsset);
+        CleanupOldSetups(folder, actualAsset);
 
-        using (var resp = await Http.GetAsync(AssetUrl(version, asset), HttpCompletionOption.ResponseHeadersRead, ct))
+        using (var resp = await Http.GetAsync(AssetUrl(version, actualAsset), HttpCompletionOption.ResponseHeadersRead, ct))
         {
             if (!resp.IsSuccessStatusCode)
                 throw new InvalidOperationException($"O download falhou (HTTP {(int)resp.StatusCode}).");
@@ -132,7 +156,7 @@ public static class UpdateInstaller
         }
 
         string actual = await HashFileAsync(target, ct);
-        if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+        if (!actual.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
         {
             try { File.Delete(target); } catch { /* fica para a limpeza do %TEMP% */ }
             throw new InvalidDataException(
