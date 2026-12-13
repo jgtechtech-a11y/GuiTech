@@ -150,6 +150,7 @@ public static class AppInstaller
     /// </summary>
     public static async Task<InstallResult> InstallAsync(InstallableApp app, CancellationToken ct, bool upgrade = false)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar ou atualizar aplicativos");
         string output;
         int exitCode;
         using (var p = Process.Start(WingetPsi($"{(upgrade ? "upgrade" : "install")} --id {app.WingetId} -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"))
