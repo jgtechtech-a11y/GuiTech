@@ -85,8 +85,9 @@ public partial class MainWindow
         try
         {
             RamPage.SelectProfile(profile);
-            RamLastResult.Text = $"Perfil {RamProfiles.GetPolicy(profile).Title} aplicado.";
-            RamPageStatus.Text = $"Perfil {RamProfiles.GetPolicy(profile).Title} aplicado.";
+            var perfil = RamProfiles.GetPolicy(profile).Title;
+            RamLastResult.Text = $"Perfil {perfil} aplicado. O efeito ocorre ao reiniciar o computador.";
+            RamPageStatus.Text = $"Perfil {perfil} aplicado · efeito após reiniciar o PC.";
         }
         catch (Exception ex)
         {
