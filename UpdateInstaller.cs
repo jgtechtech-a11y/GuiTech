@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -31,6 +32,26 @@ public static class UpdateInstaller
     /// <summary>"v0.25.16" → "GuiTech-Setup-0.25.16.exe" (o nome que o CI publica).</summary>
     public static string AssetName(string version) =>
         "GuiTech-Setup-" + (version ?? "").Trim().TrimStart('v', 'V') + ".exe";
+
+    /// <summary>
+    /// Lê a versão interna do produto de um executável (ex.: "0.25.19.5").
+    /// Devolve null quando não é possível ler (arquivo inexistente, não é um PE válido, etc.).
+    /// Usado para validar que o instalador baixado realmente corresponde à versão esperada,
+    /// evitando que um instalador com nome antigo ou versão antiga seja executado.
+    /// </summary>
+    public static string? InternalVersion(string path)
+    {
+        try
+        {
+            return File.Exists(path)
+                ? FileVersionInfo.GetVersionInfo(path).ProductVersion
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Procura o hash de um arquivo no texto do SHA256SUMS.txt. Aceita as linhas no formato
@@ -83,7 +104,8 @@ public static class UpdateInstaller
     /// <summary>
     /// Baixa o Setup da versão indicada, confere o SHA-256 e devolve o caminho local.
     /// Lança <see cref="InvalidOperationException"/> quando a release não tem o instalador
-    /// (versões antigas) e <see cref="InvalidDataException"/> quando o arquivo não confere.
+    /// (versões antigas) ou quando a versão interna do instalador não confere com a
+    /// versão esperada; lança <see cref="InvalidDataException"/> quando o arquivo não confere.
     /// </summary>
     public static async Task<string> DownloadSetupAsync(
         string version, IProgress<double>? progress = null, CancellationToken ct = default)
@@ -161,6 +183,21 @@ public static class UpdateInstaller
             try { File.Delete(target); } catch { /* fica para a limpeza do %TEMP% */ }
             throw new InvalidDataException(
                 "O arquivo baixado não confere com o SHA-256 publicado. Tente de novo ou use o navegador.");
+        }
+
+        // Valida a versão interna do instalador antes de devolvê-lo. Um instalador com nome
+        // antigo (ex.: GuiTech-Setup-0.25.19.4.exe publicado na release 0.25.19.5) ou com
+        // versão interna diferente da esperada não é aceito: nunca executamos arbitrariamente
+        // qualquer EXE da release.
+        string? instalada = InternalVersion(target);
+        if (string.IsNullOrEmpty(instalada) ||
+            !string.Equals(instalada, version, StringComparison.OrdinalIgnoreCase))
+        {
+            try { File.Delete(target); } catch { /* fica para a limpeza do %TEMP% */ }
+            throw new InvalidOperationException(
+                $"O instalador publicado na release {Tag(version)} tem versão interna " +
+                $"{(instalada ?? "<indeterminada>")}, esperada {version}. " +
+                "Atualização cancelada para evitar instalar uma versão incorreta.");
         }
 
         progress?.Report(1);

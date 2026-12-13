@@ -229,4 +229,40 @@ public class UpdateInstallerTests
         var nome = UpdateInstaller.AssetName("0.25.19-beta1");
         Assert.Equal("GuiTech-Setup-0.25.19-beta1.exe", nome);
     }
+
+    [Fact]
+    public void Versao_interna_de_exe_inexistente_retorna_nulo()
+    {
+        Assert.Null(UpdateInstaller.InternalVersion(Path.Combine(Path.GetTempPath(), "nao-existe-" + Guid.NewGuid().ToString("N") + ".exe")));
+    }
+
+    [Fact]
+    public void Versao_interna_de_arquivo_nao_exe_retorna_nulo()
+    {
+        string txt = Path.Combine(Path.GetTempPath(), "nao-eh-exe-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllText(txt, "conteudo qualquer");
+        try
+        {
+            Assert.Null(UpdateInstaller.InternalVersion(txt));
+        }
+        finally
+        {
+            try { File.Delete(txt); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Versao_interna_do_exe_local_foi_atualizada()
+    {
+        // Localiza o GuiTech.exe gerado pelo build do projeto principal.
+        // Os testes rodam de ...\GuiTech.Tests\bin\Debug\<tfm>\ ; sobe 4 níveis para a raiz
+        // da solução (...\GuiTech\) e desce até o exe do build Debug.
+        string raiz = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        string exe = Path.Combine(raiz, "bin", "Debug", "net10.0-windows10.0.19041.0", "GuiTech.exe");
+
+        Assert.True(File.Exists(exe), $"GuiTech.exe do build Debug não encontrado: {exe}");
+        string? versao = UpdateInstaller.InternalVersion(exe);
+        Assert.False(string.IsNullOrWhiteSpace(versao), "a versão interna do exe não pôde ser lida");
+        Assert.Equal("0.25.19.5", versao);
+    }
 }
