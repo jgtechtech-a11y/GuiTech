@@ -130,6 +130,7 @@ public partial class MainWindow
 
     private async void BtnReport_Click(object sender, RoutedEventArgs e)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Exportar relatório fora do isolamento");
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Title = "Exportar relatório",

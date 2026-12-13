@@ -253,6 +253,7 @@ public partial class MainWindow
 
     private async void BtnOrgbOpen_Click(object sender, RoutedEventArgs e)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Iniciar o OpenRGB");
         string? exe = FindOpenRgb();
         if (exe == null)
         {
@@ -272,6 +273,7 @@ public partial class MainWindow
 
     private async void BtnLightSdk_Click(object sender, RoutedEventArgs e)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar o SDK da Corsair");
         if (_lightBusy) return;
         var ok = MessageBox.Show(this,
             "O Gui_Tech vai baixar o SDK oficial da Corsair (github.com/CorsairOfficial/cue-sdk), extrair somente o arquivo " +

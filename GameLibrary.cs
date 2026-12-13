@@ -228,6 +228,7 @@ public static class SteamInfo
     /// <summary>Grava as opções de inicialização do jogo. A Steam precisa estar fechada (senão ela sobrescreve ao sair). Devolve null se deu certo, ou o erro.</summary>
     public static string? SetLaunchOptions(string appId, string options)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar opções de jogos");
         if (IsRunning) return "A Steam está aberta. Feche-a para gravar as opções (ela sobrescreve o arquivo ao sair).";
         string? f = LocalConfig();
         if (f == null) return "Não achei o localconfig.vdf da Steam (entre na Steam ao menos uma vez neste PC).";
@@ -247,6 +248,7 @@ public static class SteamInfo
     /// <summary>Pede à Steam para fechar (steam.exe -shutdown) e espera até 25 s.</summary>
     public static async Task<bool> ShutdownAsync()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Fechar a Steam");
         string? steam = SteamPath();
         if (steam == null) return false;
         try { Process.Start(new ProcessStartInfo(Path.Combine(steam, "steam.exe"), "-shutdown") { UseShellExecute = true }); } catch { }

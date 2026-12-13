@@ -19,6 +19,14 @@ public partial class MainWindow
 
     private void InitFan()
     {
+        if (GuiTechTestIsolation.IsTestMode)
+        {
+            FanIntro.Text = "Integração AMD desativada no modo --teste de isolamento.";
+            FanTarget.IsEnabled = false;
+            BtnFanApply.IsEnabled = false;
+            BtnFanAuto.IsEnabled = false;
+            return;
+        }
         if (!AmdGpuFan.Available)
         {
             FanIntro.Text = AmdGpuFan.Error;
@@ -97,6 +105,11 @@ public partial class MainWindow
 
     private void ApplyFanTarget(int target, bool saveSetting = true)
     {
+        if (GuiTechTestIsolation.IsTestMode)
+        {
+            FanStatus.Text = "Curvas AMD não são aplicadas no modo --teste de isolamento.";
+            return;
+        }
         if (!AmdGpuFan.Available) { FanStatus.Text = AmdGpuFan.Error; return; }
 
         var points = FanCurveFor(target, 0);
@@ -125,6 +138,14 @@ public partial class MainWindow
 
     private void RestoreFanAuto(bool saveSetting)
     {
+        if (GuiTechTestIsolation.IsTestMode)
+        {
+            _fanApplied = false;
+            _fanBoost = 0;
+            _fanPoints.Clear();
+            FanStatus.Text = "Nenhuma alteração AMD é feita no modo --teste de isolamento.";
+            return;
+        }
         if (_fanApplied && !AmdGpuFan.RestoreAuto(out string error))
         {
             FanStatus.Text = "Não consegui voltar ao automático: " + error;
@@ -148,6 +169,7 @@ public partial class MainWindow
     /// <summary>Chamado a cada 3 s: mostra a temperatura ao vivo e ajusta a curva se necessário.</summary>
     private void FanTick()
     {
+        if (GuiTechTestIsolation.IsTestMode) return;
         if (!AmdGpuFan.Available || FanLive == null) return;
 
         float? temp = GpuTemperature();
@@ -195,6 +217,11 @@ public partial class MainWindow
     {
         _fanTimer?.Stop();
         _fanTimer = null;
+        if (GuiTechTestIsolation.IsTestMode)
+        {
+            _fanApplied = false;
+            return;
+        }
         if (_fanApplied)
         {
             AmdGpuFan.RestoreAuto(out _);
@@ -207,6 +234,7 @@ public partial class MainWindow
         if (FanTargetValue == null) return;
         int target = (int)Math.Round(FanTarget.Value);
         FanTargetValue.Text = $"{target} °C";
+        if (GuiTechTestIsolation.IsTestMode) return;
         if (FanTargetHint == null || !AmdGpuFan.Available) return;
 
         var points = FanCurveFor(target, 0);

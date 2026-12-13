@@ -144,6 +144,7 @@ public partial class MainWindow : Window
                 try { _settings.Save(); } catch { }
             }
             _timer.Stop(); _overlayTimer?.Stop();
+            ShutdownRamOptimizer();
             StopFan();
             _stress.Stop(); _burn.Stop(); _benchCts?.Cancel();
             _overlay?.Close();
@@ -249,6 +250,7 @@ public partial class MainWindow : Window
                                 "Quando terminar, feche o Gui_Tech e abra de novo.",
                                 "Gui_Tech", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (r != MessageBoxResult.Yes) return;
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar o PawnIO");
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
             "/k winget install --id namazso.PawnIO -e --accept-package-agreements --accept-source-agreements" +
             " && echo. && echo Pronto! Feche esta janela e reabra o Gui_Tech.")
@@ -297,13 +299,15 @@ public partial class MainWindow : Window
             case "PageMakerPorts": ScanUsb(); break;
             case "PageMakerDrv": InitMakerDrivers(); break;
             case "PageOptimize": InitOptimize(); break;
+            case "PageRamOptimizer": EnterRamOptimizerPage(); break;
             case "PageDebloat": InitDebloat(); break;
         }
     }
 
     private void ShowPage(string name)
     {
-        foreach (var p in new FrameworkElement[] { PageDash, PageSystem, PageSensors, PageAppearance, PageGpu, PageGames, PageBottleneck, PageOverlay, PageBench, PageOptimize, PageDebloat, PageOc, PageInteg, PageLauncher, PageDriver, PageStartup, PageApps, PageMakerPorts, PageMakerDrv, PageDisks, PageEnergy, PageNet, PageStress })
+        if (PageRamOptimizer.IsVisible && name != "PageRamOptimizer") LeaveRamOptimizerPage();
+        foreach (var p in new FrameworkElement[] { PageDash, PageSystem, PageSensors, PageAppearance, PageGpu, PageGames, PageBottleneck, PageOverlay, PageBench, PageOptimize, PageRamOptimizer, PageDebloat, PageOc, PageInteg, PageLauncher, PageDriver, PageStartup, PageApps, PageMakerPorts, PageMakerDrv, PageDisks, PageEnergy, PageNet, PageStress })
             p.Visibility = p.Name == name ? Visibility.Visible : Visibility.Collapsed;
     }
 

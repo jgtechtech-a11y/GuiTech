@@ -250,6 +250,11 @@ public partial class MainWindow
     {
         AmdTuningCard.Visibility = Visibility.Collapsed;
         _amdTuning = false;
+        if (GuiTechTestIsolation.IsTestMode)
+        {
+            AmdTuningResult.Text = "Integração AMD desativada no modo --teste de isolamento.";
+            return false;
+        }
         if (!AmdGpuFan.TuningAvailable) return false;
 
         var core = AmdGpuFan.Core();
@@ -479,6 +484,11 @@ public partial class MainWindow
     /// </summary>
     private bool ApplyOcProfile(OcProfile profile, bool startup = false)
     {
+        if (GuiTechTestIsolation.IsTestMode)
+        {
+            OcProfileStatus.Text = "Perfis AMD não são aplicados no modo --teste de isolamento.";
+            return false;
+        }
         if (!startup && !RequireAdmin()) return false;
         if (!AmdGpuFan.TuningAvailable)
         {

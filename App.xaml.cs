@@ -19,6 +19,11 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        bool teste = e.Args.Any(a => a.Equals("--teste", StringComparison.OrdinalIgnoreCase) ||
+                                     a.Equals("/teste", StringComparison.OrdinalIgnoreCase));
+        // Antes de MainWindow, sensores, AMD, AutoStart ou qualquer configuração: falha segura.
+        GuiTechTestIsolation.Initialize(teste);
+
         // Uma exceção não tratada em qualquer handler async derrubava o app sem nenhuma mensagem.
         DispatcherUnhandledException += (_, args) =>
         {
@@ -41,8 +46,6 @@ public partial class App : Application
                                        a.Equals("/revisao", StringComparison.OrdinalIgnoreCase));
         // --teste = cópia de teste rodando ao lado da instalada: canais próprios (mutex e aviso de janela),
         // para não confundir com a versão oficial que esteja aberta.
-        bool teste = e.Args.Any(a => a.Equals("--teste", StringComparison.OrdinalIgnoreCase) ||
-                                     a.Equals("/teste", StringComparison.OrdinalIgnoreCase));
         string instance = teste ? ".Teste" : "";
 
         bool first;
@@ -103,7 +106,8 @@ public partial class App : Application
 
         // A chave Run antiga não inicia apps elevados de forma confiável no Windows 11.
         // Converte para tarefa agendada no logon sem travar a abertura da janela.
-        Task.Run(AutoStart.MigrateIfNeeded);
+        // Cópias --teste nunca migram nem alteram a inicialização real do Windows.
+        if (ShouldMigrateAutoStart(teste)) Task.Run(AutoStart.MigrateIfNeeded);
 
         // Outra instância aberta depois desta só precisa pedir para mostrar a janela (o mutex já evita duas cópias).
         var show = _show;
@@ -144,6 +148,8 @@ public partial class App : Application
             wt.Start();
         }
     }
+
+    internal static bool ShouldMigrateAutoStart(bool testMode) => !testMode;
 
     protected override void OnExit(ExitEventArgs e)
     {

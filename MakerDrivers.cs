@@ -142,6 +142,7 @@ public static class MakerDrivers
     /// <summary>Remove o dispositivo e pede ao Windows para detectar de novo: ele reinstala com o melhor driver disponível.</summary>
     public static async Task<string> ReinstallAsync(UsbDevice d)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Reinstalar dispositivos");
         var (c1, o1) = await RunAsync("pnputil.exe", $"/remove-device \"{d.InstanceId}\"");
         await Task.Delay(800);
         var (_, _) = await RunAsync("pnputil.exe", "/scan-devices");
@@ -176,6 +177,7 @@ public static class MakerDrivers
     /// <summary>Exporta o pacote para a pasta de backup e o remove do Windows (desinstalando dos dispositivos que o usam).</summary>
     public static async Task<string> RemovePackageAsync(SerialDriverPackage p)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Remover pacotes de drivers");
         string dir = Path.Combine(BackupFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Path.GetFileNameWithoutExtension(p.OriginalName)}-{p.Version}");
         Directory.CreateDirectory(dir);
         var (ce, oe) = await RunAsync("pnputil.exe", $"/export-driver {p.PublishedName} \"{dir}\"");
@@ -190,6 +192,7 @@ public static class MakerDrivers
     /// <summary>Devolve ao Windows todos os drivers removidos por aqui.</summary>
     public static async Task<string> RestoreBackupsAsync()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar drivers Maker");
         var (c, o) = await RunAsync("pnputil.exe", $"/add-driver \"{Path.Combine(BackupFolder, "*.inf")}\" /subdirs /install");
         return c is 0 or 3010 ? "Drivers restaurados." + (c == 3010 ? " Reinicie o PC para finalizar." : "") : $"Falhou: {LastLine(o)}";
     }
@@ -250,6 +253,7 @@ public static class MakerDrivers
     /// </summary>
     public static async Task<string> InstallBundledAsync(SerialChip c)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar drivers Maker");
         var res = BundleResources(c);
         if (res.Count == 0) return $"O driver do {c.Name} não está incluído nesta versão.";
         string dir = Path.Combine(Path.GetTempPath(), "GuiTech", "drivers-incluidos", c.Bundle!);
@@ -314,6 +318,7 @@ public static class MakerDrivers
     /// </summary>
     public static string ClearIdeCache()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Limpar o cache da Arduino IDE");
         if (!Directory.Exists(Arduino15)) return "Pasta Arduino15 não encontrada (a IDE ainda não foi aberta neste usuário).";
         int n = 0;
         foreach (var f in Directory.GetFiles(Arduino15, "*_index*.json*"))

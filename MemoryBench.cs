@@ -96,7 +96,9 @@ public static class MemoryBench
     /// </summary>
     public static LoadResult MeasureLoading(Action<string, double> progress, CancellationToken ct)
     {
-        string dir = Path.Combine(Path.GetTempPath(), "GuiTechBench");
+        string dir = GuiTechTestIsolation.ResolveWritableDirectory(
+            Path.Combine(Path.GetTempPath(), "GuiTechBench"), "GuiTechBench");
+        GuiTechTestIsolation.EnsureWritablePath(dir);
         string drive = Path.GetPathRoot(dir) ?? "";
         try
         {

@@ -40,6 +40,7 @@ public static class AutoStart
     /// <summary>Converte a chave Run antiga (v0.21.0 e anteriores) na tarefa agendada.</summary>
     public static void MigrateIfNeeded()
     {
+        if (GuiTechTestIsolation.IsTestMode) return;
         try
         {
             string? current = Environment.ProcessPath;
@@ -69,6 +70,7 @@ public static class AutoStart
 
     public static void SetEnabled(bool on)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar a inicialização do Gui_Tech");
         if (!on)
         {
             DeleteTask();

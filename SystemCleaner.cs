@@ -217,6 +217,7 @@ public static class SystemCleaner
     /// <summary>Apaga o conteúdo das categorias marcadas. Roda em segundo plano.</summary>
     public static CleanReport Clean(IEnumerable<CleanTarget> targets, Action<string>? progress = null)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Limpar arquivos do sistema");
         var list = targets.ToList();
         long freed = 0;
         int deleted = 0, kept = 0;

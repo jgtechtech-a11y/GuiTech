@@ -76,6 +76,7 @@ public static class SystemRepair
     /// </summary>
     public static async Task<RepairResult> RunAsync(string script, IProgress<string>? onLine, CancellationToken ct)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Executar reparos do Windows");
         string full = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
                       "$ErrorActionPreference = 'Continue'; " +
                       script + " 2>&1 | Out-String -Stream; exit $LASTEXITCODE";

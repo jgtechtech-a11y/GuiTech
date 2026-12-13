@@ -32,6 +32,7 @@ public static class CorsairSdkInstaller
     /// <summary>Baixa, extrai e confere a DLL. Devolve um resumo para mostrar na tela; lança exceção com a explicação se falhar.</summary>
     public static async Task<string> InstallAsync(Action<string> progress, CancellationToken ct = default)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar o SDK da Corsair");
         progress("Consultando a última versão do SDK no GitHub…");
         using var doc = JsonDocument.Parse(await Http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest", ct));
         var root = doc.RootElement;
@@ -51,7 +52,10 @@ public static class CorsairSdkInstaller
             urls.Add(("código-fonte " + tag, zip));
         if (urls.Count == 0) throw new InvalidOperationException("A release não tem nenhum arquivo .zip para baixar.");
 
-        string tmpDir = Path.Combine(Path.GetTempPath(), "GuiTech-cue-" + Guid.NewGuid().ToString("N"));
+        string tmpDir = GuiTechTestIsolation.ResolveWritableDirectory(
+            Path.Combine(Path.GetTempPath(), "GuiTech-cue-" + Guid.NewGuid().ToString("N")),
+            "cue-" + Guid.NewGuid().ToString("N"));
+        GuiTechTestIsolation.EnsureWritablePath(tmpDir);
         Directory.CreateDirectory(tmpDir);
         try
         {

@@ -435,6 +435,7 @@ public static class DriverManager
     /// <summary>Cria um ponto de restauração antes de instalar um driver manualmente (se a Proteção do Sistema estiver ligada).</summary>
     public static async Task<string> CreateRestorePointAsync()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Criar ponto de restauração");
         try
         {
             var psi = new ProcessStartInfo("powershell.exe",
@@ -581,6 +582,7 @@ public static class DriverManager
     /// </summary>
     public static Task<string> InstallWindowsUpdateAsync(List<WuDriver> items, Action<string> progress) => Task.Run(() =>
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Instalar drivers pelo Windows Update");
         if (items.Count == 0) return "Nenhum driver de dispositivo para instalar.";
 
         dynamic session = WuSession();
@@ -684,6 +686,7 @@ public static class DriverManager
     /// <summary>Pede ao Windows para procurar driver para tudo que está conectado (pnputil /scan-devices).</summary>
     public static Task<string> ScanDevicesAsync() => Task.Run(() =>
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Detectar dispositivos novamente");
         try
         {
             var psi = new ProcessStartInfo("pnputil.exe", "/scan-devices")
@@ -783,6 +786,7 @@ public static class DriverManager
     /// </summary>
     public static async Task<(bool Ok, string Message)> BackupAsync(string folder, Action<string> progress, CancellationToken ct)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Fazer backup de drivers");
         string dir = Path.GetFullPath(folder);
         try { Directory.CreateDirectory(dir); }
         catch (Exception ex) { return (false, "Não foi possível criar a pasta do backup: " + ex.Message); }
@@ -1140,6 +1144,7 @@ public static class DriverManager
     /// </summary>
     public static async Task<DriverRestoreResult> RestoreAsync(string folder, Action<string> progress, CancellationToken ct)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar drivers");
         string dir;
         try { dir = Path.GetFullPath(folder); }
         catch { return new(0, 0, -1, "a pasta escolhida não é válida."); }
@@ -1320,6 +1325,7 @@ public static class DriverManager
     public static async Task<InstallerDownload> DownloadInstallerAsync(
         GpuDriverStatus gpu, IProgress<(long Received, long? Total)> progress, CancellationToken ct)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Baixar instaladores de drivers");
         if (gpu.DownloadUrl.Length == 0)
             return new InstallerDownload { Message = "Não há link de instalador para esta placa. Use ABRIR PÁGINA OFICIAL." };
         if (!Uri.TryCreate(gpu.DownloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
@@ -1473,6 +1479,7 @@ public static class DriverManager
     /// <summary>Abre o instalador baixado (o app já está elevado, então ele herda o administrador).</summary>
     public static string RunInstaller(string path, string vendor, bool quiet)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Executar instalador de drivers");
         if (!File.Exists(path)) return "O instalador não está mais em " + path + ".";
         try
         {

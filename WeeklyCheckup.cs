@@ -37,6 +37,7 @@ public static class WeeklyCheckup
     /// <summary>Cria (ou recria) a tarefa semanal para o .exe atual. false = o Windows recusou.</summary>
     public static bool SetEnabled(bool on)
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar a revisão semanal agendada");
         if (!on)
         {
             try { Schtasks("/Delete", "/TN", TaskName, "/F"); } catch { }
@@ -114,6 +115,7 @@ $@"<?xml version=""1.0"" encoding=""UTF-16""?>
     /// Grava o relatório em revisao.txt e devolve um resumo curto para o aviso na tela.</summary>
     public static string RunSilent()
     {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Executar a revisão que corrige o PC");
         var settings = AppSettings.Load();
         var before = PcCheck.Run((_, _) => { });
         var fix = PcCheck.Fix(settings, (_, _) => { });

@@ -293,6 +293,12 @@
                                     <TextBlock Text="Otimização" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </RadioButton>
+                            <RadioButton x:Name="NavRamOptimizer" Style="{StaticResource NavItem}" Tag="PageRamOptimizer" Checked="Nav_Checked">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE9D9;" FontFamily="{StaticResource Icons}" FontSize="14" Width="28" VerticalAlignment="Center"/>
+                                    <TextBlock Text="RAM Optimizer" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
                             <RadioButton x:Name="NavDebloat" Style="{StaticResource NavItem}" Tag="PageDebloat" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="14" Width="28" VerticalAlignment="Center"/>
@@ -2780,6 +2786,256 @@
                         </Border>
 
                         <StackPanel x:Name="DebloatPanel"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ===== RAM OPTIMIZER ===== -->
+                <ScrollViewer x:Name="PageRamOptimizer" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="32,24,32,24">
+                        <Grid Margin="0,0,0,20">
+                            <StackPanel Margin="0,0,180,0">
+                                <TextBlock Text="RAM OPTIMIZER" Style="{StaticResource H1}"/>
+                                <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap"
+                                           Text="Métricas reais e revisão individual da inicialização. Nenhum perfil limpa memória ou desativa programas automaticamente."/>
+                            </StackPanel>
+                            <Button Style="{StaticResource OutlineButton}" Content="Atualizar leituras" Padding="18,8"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top" Click="RamRefresh_Click"
+                                    AutomationProperties.Name="Atualizar métricas, processos e inicialização"/>
+                        </Grid>
+
+                        <TextBlock x:Name="RamPageStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                        <!-- Métricas reais -->
+                        <WrapPanel Margin="0,0,0,4">
+                            <Border Style="{StaticResource CardBorder}" Width="170" Margin="0,0,10,10">
+                                <StackPanel><TextBlock Text="RAM INSTALADA" Style="{StaticResource Label}"/><TextBlock x:Name="RamInstalledText" Style="{StaticResource Big}" Text="Indisponível"/></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Width="170" Margin="0,0,10,10">
+                                <StackPanel><TextBlock Text="RAM UTILIZÁVEL" Style="{StaticResource Label}"/><TextBlock x:Name="RamUsableText" Style="{StaticResource Big}" Text="Indisponível"/></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Width="170" Margin="0,0,10,10">
+                                <StackPanel><TextBlock Text="RAM EM USO" Style="{StaticResource Label}"/><TextBlock x:Name="RamInUseText" Style="{StaticResource Big}" Text="Indisponível"/></StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Width="170" Margin="0,0,10,10">
+                                <StackPanel><TextBlock Text="RAM DISPONÍVEL" Style="{StaticResource Label}"/><TextBlock x:Name="RamAvailableText" Style="{StaticResource Big}" Text="Indisponível"/></StackPanel>
+                            </Border>
+                        </WrapPanel>
+
+                        <Border Style="{StaticResource CardBorder}" Margin="0,2,0,12">
+                            <StackPanel>
+                                <Grid>
+                                    <TextBlock Text="UTILIZAÇÃO DA RAM" Style="{StaticResource Label}"/>
+                                    <TextBlock x:Name="RamPercentText" HorizontalAlignment="Right" FontFamily="{StaticResource Mono}" Text="Indisponível"/>
+                                </Grid>
+                                <Grid Height="7" Background="{DynamicResource Line}" Margin="0,2,0,10">
+                                    <Border Background="{DynamicResource Accent}" RenderTransformOrigin="0,0.5">
+                                        <Border.RenderTransform><ScaleTransform x:Name="RamUsageBar" ScaleX="0"/></Border.RenderTransform>
+                                    </Border>
+                                </Grid>
+                                <WrapPanel>
+                                    <StackPanel Margin="0,0,36,8">
+                                        <TextBlock Text="COMMIT ATUAL" Style="{StaticResource Label}"/>
+                                        <TextBlock x:Name="RamCommitText" FontFamily="{StaticResource Mono}" Text="Indisponível"
+                                                   ToolTip="Memória comprometida do sistema; não é uso de RAM física nem uso do arquivo de paginação."/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,36,8">
+                                        <TextBlock Text="LIMITE DE COMMIT" Style="{StaticResource Label}"/>
+                                        <TextBlock x:Name="RamCommitLimitText" FontFamily="{StaticResource Mono}" Text="Indisponível"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,0,8">
+                                        <TextBlock Text="PROCESSOS" Style="{StaticResource Label}"/>
+                                        <TextBlock x:Name="RamProcessCountText" FontFamily="{StaticResource Mono}" Text="Indisponível"/>
+                                    </StackPanel>
+                                </WrapPanel>
+                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap"
+                                           Text="RAM disponível não significa somente memória livre. Cache e memória em espera não são desperdício. Comprometimento (commit) é apresentado separadamente da RAM física."/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Perfis: somente políticas de recomendação -->
+                        <WrapPanel Margin="0,0,0,6">
+                            <Border Style="{StaticResource CardBorder}" Width="260" Margin="0,0,10,10">
+                                <StackPanel>
+                                    <RadioButton x:Name="RamProfile4" Style="{StaticResource Chip}" Tag="4" Checked="RamProfile_Checked"
+                                                 Content="4 GB — Essencial" AutomationProperties.Name="Selecionar perfil 4 GB Essencial"/>
+                                    <TextBlock Text="Revisão mais ampla da inicialização e destaque para itens que merecem avaliação manual." Foreground="{DynamicResource Muted}" FontSize="11.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Width="260" Margin="0,0,10,10">
+                                <StackPanel>
+                                    <RadioButton x:Name="RamProfile8" Style="{StaticResource Chip}" Tag="8" Checked="RamProfile_Checked"
+                                                 Content="8 GB — Equilibrado" AutomationProperties.Name="Selecionar perfil 8 GB Equilibrado"/>
+                                    <TextBlock Text="Revisão seletiva, equilibrando disponibilidade de memória, conveniência e multitarefa." Foreground="{DynamicResource Muted}" FontSize="11.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Width="260" Margin="0,0,10,10">
+                                <StackPanel>
+                                    <RadioButton x:Name="RamProfile16" Style="{StaticResource Chip}" Tag="16" Checked="RamProfile_Checked"
+                                                 Content="16 GB — Desempenho" AutomationProperties.Name="Selecionar perfil 16 GB Desempenho"/>
+                                    <TextBlock Text="Diagnóstico primeiro, sem recomendações agressivas. Preserva jogos e aplicativos frequentes." Foreground="{DynamicResource Muted}" FontSize="11.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </WrapPanel>
+                        <Border Style="{StaticResource CardBorder}" Margin="0,2,0,12" Padding="14,12">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="RECOMENDADO: " Style="{StaticResource Label}" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="RamRecommendedText" Text="Indisponível" Margin="0,0,20,8"/>
+                                    <TextBlock Text="SELECIONADO: " Style="{StaticResource Label}" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="RamSelectedProfileText" Margin="0,0,20,8"/>
+                                    <TextBlock Text="APLICADO: " Style="{StaticResource Label}" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="RamAppliedProfileText" Margin="0,0,0,8"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="RamProfileDescription" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Processos, somente leitura -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <StackPanel Margin="0,0,250,0">
+                                        <TextBlock Text="PROCESSOS · WORKING SET" Style="{StaticResource Label}"/>
+                                        <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap"
+                                                   Text="Working set é memória residente do processo, não RAM física exclusiva nem memória integralmente recuperável."/>
+                                    </StackPanel>
+                                    <Button x:Name="RamProcessSortButton" Style="{StaticResource OutlineButton}" Padding="12,5" FontSize="11"
+                                            HorizontalAlignment="Right" VerticalAlignment="Top" Click="RamProcessSort_Click"
+                                            AutomationProperties.Name="Alternar ordenação dos processos por working set"/>
+                                </Grid>
+                                <TextBlock x:Name="RamProcessEmpty" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                                <ItemsControl x:Name="RamProcessList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8">
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,220,0"/>
+                                                        <TextBlock Text="{Binding WorkingSet}" HorizontalAlignment="Right" FontFamily="{StaticResource Mono}" Margin="0,0,100,0"/>
+                                                        <TextBlock Text="{Binding Pid, StringFormat=PID {0}}" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}"/>
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding Path}" Foreground="{DynamicResource Faint}" FontSize="10.5" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Inicialização -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="APLICATIVOS NA INICIALIZAÇÃO" Style="{StaticResource Label}"/>
+                                <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="Agrupados por origem. HKLM, RunOnce e pastas Startup são somente para consulta. Selecionar um item não altera o Windows."/>
+                                <TextBlock x:Name="RamStartupEmpty" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                                <ItemsControl x:Name="RamStartupList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,0,10">
+                                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" FontSize="12" Margin="0,6,0,2"/>
+                                                <ItemsControl ItemsSource="{Binding Items}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8">
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <StackPanel Margin="0,0,12,0">
+                                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                                        <TextBlock Text="{Binding Source}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                                                                        <TextBlock Text="{Binding Command}" Foreground="{DynamicResource Faint}" FontSize="10.5" TextTrimming="CharacterEllipsis" ToolTip="{Binding Command}"/>
+                                                                        <TextBlock Text="{Binding State}" Foreground="{DynamicResource Accent}" FontSize="10.5" FontWeight="SemiBold" Margin="0,3,0,0"/>
+                                                                        <TextBlock Text="{Binding Management}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap"/>
+                                                                    </StackPanel>
+                                                                    <Button Grid.Column="1" Style="{StaticResource OutlineButton}" Content="Selecionar" Padding="12,5" FontSize="11"
+                                                                            Tag="{Binding}" IsEnabled="{Binding CanSelect}" Click="RamStartupSelect_Click"
+                                                                            AutomationProperties.Name="Selecionar esta entrada gerenciável"/>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Prévia individual -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="PRÉVIA E CONFIRMAÇÃO" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="RamSelectedStartupText" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                                <TextBlock TextWrapping="Wrap" Margin="0,8,0,8" FontSize="11.5"
+                                           Text="A prévia mostra o aplicativo, a origem e o estado esperado antes de qualquer escrita. A desativação não encerra processos e vale para o próximo logon ou reinicialização."/>
+                                <Button x:Name="RamPreviewButton" Style="{StaticResource PrimaryButton}" Content="Visualizar e confirmar desativação"
+                                        Padding="18,8" IsEnabled="False" Click="RamPreview_Click" HorizontalAlignment="Left"
+                                        AutomationProperties.Name="Visualizar prévia e confirmar desativação individual"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Restauração -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="ALTERAÇÕES E RESTAURAÇÃO INDIVIDUAL" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="RamChangesEmpty" Foreground="{DynamicResource Muted}"/>
+                                <ItemsControl x:Name="RamChangesList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8">
+                                                <Grid>
+                                                    <StackPanel Margin="0,0,150,0">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                                        <TextBlock Text="{Binding Date}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                                                        <TextBlock Text="{Binding State}" Foreground="{DynamicResource Accent}" FontSize="11"/>
+                                                        <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <Button Style="{StaticResource OutlineButton}" Content="Restaurar" Padding="14,6" FontSize="11"
+                                                            HorizontalAlignment="Right" VerticalAlignment="Top" Tag="{Binding ChangeId}" Click="RamRestore_Click"
+                                                            AutomationProperties.Name="Solicitar restauração individual desta alteração"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Estado e histórico -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock x:Name="RamStateText" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="RamLastResult" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardBorder}">
+                            <StackPanel>
+                                <TextBlock Text="HISTÓRICO DE OPERAÇÕES" Style="{StaticResource Label}"/>
+                                <TextBlock x:Name="RamHistoryEmpty" Foreground="{DynamicResource Muted}"/>
+                                <ItemsControl x:Name="RamHistoryList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8">
+                                                <StackPanel>
+                                                    <WrapPanel>
+                                                        <TextBlock Text="{Binding Application}" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                                                        <TextBlock Text="{Binding Date}" Foreground="{DynamicResource Muted}" Margin="0,0,14,0"/>
+                                                        <TextBlock Text="{Binding Operation}" Margin="0,0,14,0"/>
+                                                        <TextBlock Text="{Binding Result}" Foreground="{DynamicResource Accent}"/>
+                                                    </WrapPanel>
+                                                    <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
 
