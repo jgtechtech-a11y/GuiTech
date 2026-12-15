@@ -127,6 +127,7 @@ public static class MemoryBench
             unsafe
             {
                 void* mem = NativeMemory.AlignedAlloc(chunk, 4096);
+                if (mem == null) throw new OutOfMemoryException("Não foi possível alocar o buffer do teste sequencial.");
                 try
                 {
                     var buf = new Span<byte>(mem, chunk);
@@ -168,6 +169,7 @@ public static class MemoryBench
         Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
         {
             void* mem = NativeMemory.AlignedAlloc(AssetBytes, 4096);
+            if (mem == null) throw new OutOfMemoryException("Não foi possível alocar o buffer do teste de arquivos pequenos.");
             try
             {
                 var buf = new Span<byte>(mem, AssetBytes);

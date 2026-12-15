@@ -2796,15 +2796,15 @@
                             <StackPanel Margin="0,0,180,0">
                                 <TextBlock Text="RAM OPTIMIZER" Style="{StaticResource H1}"/>
                                 <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap"
-                                           Text="Métricas reais e revisão individual da inicialização. Nenhum perfil limpa memória ou desativa programas automaticamente."/>
+                                           Text="Métricas reais e aplicação confirmada da inicialização. Nenhum perfil limpa memória ou desativa programas sem você iniciar pelo botão APLICAR OTIMIZAÇÃO."/>
                             </StackPanel>
                             <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal">
                                 <Button Style="{StaticResource OutlineButton}" Content="Atualizar leituras" Padding="18,8"
                                         Click="RamRefresh_Click"
                                         AutomationProperties.Name="Atualizar métricas, processos e inicialização"/>
-                                <Button Style="{StaticResource OutlineButton}" Content="Aplicar Perfil" Padding="18,8" Margin="8,0,0,0"
-                                        Click="RamApplyProfile_Click"
-                                        AutomationProperties.Name="Aplicar o perfil de RAM selecionado"/>
+                                <Button x:Name="RamApplyButton" Style="{StaticResource PrimaryButton}" Content="APLICAR OTIMIZAÇÃO" Padding="18,8" Margin="8,0,0,0"
+                                        Click="RamApplyOptimization_Click"
+                                        AutomationProperties.Name="Aplicar otimização de RAM com o perfil selecionado"/>
                                 <Button Style="{StaticResource OutlineButton}" Content="Reverter" Padding="18,8" Margin="8,0,0,0"
                                         Click="RamRevert_Click"
                                         AutomationProperties.Name="Reverter alterações do perfil de RAM"/>

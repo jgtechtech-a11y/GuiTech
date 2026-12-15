@@ -117,13 +117,27 @@ public partial class MainWindow
                                 "Se só quiser testar, prefira desligar o interruptor.",
                                 "Inicialização", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (r != MessageBoxResult.Yes) return;
+        StartupBackup? added = null;
         try
         {
-            _settings.StartupRemoved.Add(StartupManager.Remove(item));
-            _settings.Save();
+            StartupManager.Remove(item, b =>
+            {
+                added = b;
+                _settings.StartupRemoved.Add(b);
+                _settings.Save(); // registro salvo antes de mexer no atalho/chave
+            });
             StartupResult.Text = $"{item.Name} removido da inicialização.";
         }
-        catch (Exception ex) { StartupResult.Text = $"{item.Name}: não foi possível remover ({ex.Message})."; }
+        catch (Exception ex)
+        {
+            // Se o backup foi salvo e a remoção falhou, desfaz o registro órfão.
+            if (added != null)
+            {
+                _settings.StartupRemoved.Remove(added);
+                try { _settings.Save(); } catch { }
+            }
+            StartupResult.Text = $"{item.Name}: não foi possível remover ({ex.Message}).";
+        }
         ScanStartup();
     }
 

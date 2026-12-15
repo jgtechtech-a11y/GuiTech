@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Management;
 
 namespace GuiTech;
@@ -28,8 +29,29 @@ public static class SystemInfoCollector
     private static IEnumerable<ManagementObject> Query(string wql)
     {
         using var searcher = new ManagementObjectSearcher(wql);
-        foreach (ManagementObject mo in searcher.Get())
-            yield return mo;
+        using var results = searcher.Get();
+        foreach (ManagementObject mo in results)
+        {
+            // Os objetos WMI são RCWs: sem Dispose eles acumulam handles a cada atualização.
+            try { yield return mo; }
+            finally { mo.Dispose(); }
+        }
+    }
+
+    /// <summary>
+    /// Data do WMI (CIM_DATETIME, ex.: 20231215000000.000000+000) em dd/MM/yyyy; "—" quando o
+    /// campo vem vazio ou inválido. Usa o dia informado como está: converter para o fuso local
+    /// jogava 15/12 00:00 UTC para 14/12 no Brasil.
+    /// </summary>
+    internal static string WmiDate(object? value)
+    {
+        string raw = value?.ToString()?.Trim() ?? "";
+        if (raw.Length < 8) return "—";
+        if (DateTime.TryParseExact(raw[..8], "yyyyMMdd", CultureInfo.InvariantCulture,
+                                   DateTimeStyles.None, out var date))
+            return date.ToString("dd/MM/yyyy");
+        try { return ManagementDateTimeConverter.ToDateTime(raw).ToString("dd/MM/yyyy"); }
+        catch { return "—"; }
     }
 
     private static string S(ManagementObject mo, string prop)
@@ -72,7 +94,7 @@ public static class SystemInfoCollector
         {
             bios.Add("Fabricante", S(b, "Manufacturer"));
             bios.Add("Versão", S(b, "SMBIOSBIOSVersion"));
-            bios.Add("Data", ManagementDateTimeConverter.ToDateTime(b["ReleaseDate"].ToString()).ToString("dd/MM/yyyy"));
+            bios.Add("Data", WmiDate(b["ReleaseDate"]));
         }
     }
 
@@ -223,8 +245,11 @@ public static class SystemInfoCollector
         {
             foreach (var os in Query("SELECT TotalVisibleMemorySize, FreePhysicalMemory, TotalVirtualMemorySize, FreeVirtualMemory FROM Win32_OperatingSystem"))
             {
-                double totKb = Convert.ToDouble(os["TotalVisibleMemorySize"]), freeKb = Convert.ToDouble(os["FreePhysicalMemory"]);
-                double virtTot = Convert.ToDouble(os["TotalVirtualMemorySize"]), virtFree = Convert.ToDouble(os["FreeVirtualMemory"]);
+                double totKb = os["TotalVisibleMemorySize"] is null ? 0 : Convert.ToDouble(os["TotalVisibleMemorySize"]);
+                double freeKb = os["FreePhysicalMemory"] is null ? 0 : Convert.ToDouble(os["FreePhysicalMemory"]);
+                double virtTot = os["TotalVirtualMemorySize"] is null ? 0 : Convert.ToDouble(os["TotalVirtualMemorySize"]);
+                double virtFree = os["FreeVirtualMemory"] is null ? 0 : Convert.ToDouble(os["FreeVirtualMemory"]);
+                if (totKb <= 0) continue; // WMI sem o total: não inventa "NaN%"
                 sum.Add("Em uso (no momento da leitura)", $"{Bytes((totKb - freeKb) * 1024)} de {Bytes(totKb * 1024)} ({(totKb - freeKb) / totKb:P0})");
                 sum.Add("Memória virtual em uso (RAM + arquivo de paginação)", $"{Bytes((virtTot - virtFree) * 1024)} de {Bytes(virtTot * 1024)}");
             }

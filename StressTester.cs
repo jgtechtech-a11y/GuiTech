@@ -12,11 +12,12 @@ public sealed class StressTester
     private readonly List<Thread> _threads = new();
     private long _memErrors;
     private long _memPasses;
+    private long _allocated;
 
     public bool Running => _cts != null;
     public long MemoryErrors => Interlocked.Read(ref _memErrors);
     public long MemoryPasses => Interlocked.Read(ref _memPasses);
-    public long MemoryAllocatedBytes { get; private set; }
+    public long MemoryAllocatedBytes => Interlocked.Read(ref _allocated);
 
     /// <param name="cpu">Carga em todos os processadores lógicos.</param>
     /// <param name="ram">Aloca uma fração da RAM livre e grava/verifica padrões continuamente.</param>
@@ -28,7 +29,7 @@ public sealed class StressTester
         var token = _cts.Token;
         Interlocked.Exchange(ref _memErrors, 0);
         Interlocked.Exchange(ref _memPasses, 0);
-        MemoryAllocatedBytes = 0;
+        Interlocked.Exchange(ref _allocated, 0);
 
         int cpuThreads = Environment.ProcessorCount;
         // Com RAM ativa, reserva um thread para o worker de memória.
@@ -44,20 +45,43 @@ public sealed class StressTester
         if (ram)
         {
             long bytes = (long)(FreePhysicalMemory() * Math.Clamp(ramFraction, 0.1, 0.9));
-            MemoryAllocatedBytes = bytes;
             StartThread(() => RamWorker(token, bytes), "Stress RAM");
         }
     }
 
-    public void Stop()
+    /// <summary>Só sinaliza o cancelamento (não bloqueia). Quem chama na interface deve aguardar o
+    /// encerramento com <see cref="Stop"/> fora da thread da janela.</summary>
+    public void Cancel() => _cts?.Cancel();
+
+    /// <summary>Cancela e aguarda os workers até um prazo global. Retorna true só se todos terminaram:
+    /// false significa carga e RAM ainda vivas — a interface não pode anunciar "parado" nesse caso.</summary>
+    public bool Stop(TimeSpan? timeout = null)
     {
-        if (_cts == null) return;
-        _cts.Cancel();
-        foreach (var t in _threads) t.Join(2000);
+        var cts = _cts;
+        if (cts == null) return true;
+        cts.Cancel();
+
+        // Prazo global (não por thread) para o chamador nunca ficar preso somando esperas.
+        // Antes eram 2 s e o CTS era descartado mesmo se um worker continuasse vivo (um bloco
+        // de 128 MB pode demorar mais que isso). Agora só encerra de verdade quando todos saírem,
+        // mas quem não saiu continua registrado para a próxima tentativa.
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
+        bool allStopped = true;
+        var alive = new List<Thread>();
+        foreach (var t in _threads)
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero || !t.Join(remaining)) { allStopped = false; alive.Add(t); }
+        }
         _threads.Clear();
-        _cts.Dispose();
+        _threads.AddRange(alive);
+
+        if (!allStopped) return false;
+
+        cts.Dispose();
         _cts = null;
         ReleaseMemory();
+        return true;
     }
 
     /// <summary>
@@ -133,7 +157,7 @@ public sealed class StressTester
             {
                 // Segue com o que conseguiu alocar.
             }
-            MemoryAllocatedBytes = allocated;
+            Interlocked.Exchange(ref _allocated, allocated);
             if (chunks.Count == 0) return;
 
             ulong pass = 0;
@@ -168,8 +192,10 @@ public sealed class StressTester
         try
         {
             using var s = new ManagementObjectSearcher("SELECT FreePhysicalMemory FROM Win32_OperatingSystem");
-            foreach (ManagementObject mo in s.Get())
-                return Convert.ToInt64(mo["FreePhysicalMemory"]) * 1024; // vem em KB
+            using var results = s.Get();
+            foreach (ManagementObject mo in results)
+                using (mo)
+                    return Convert.ToInt64(mo["FreePhysicalMemory"]) * 1024; // vem em KB
         }
         catch { }
         return 1L << 30;

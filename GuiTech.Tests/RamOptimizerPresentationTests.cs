@@ -352,6 +352,537 @@ public sealed class RamOptimizerPresentationTests
         Assert.Contains("ShutdownRamOptimizer();", code, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Operacao_interrompida_e_fechada_no_historico_ao_abrir()
+    {
+        using var temp = new RamOptimizerTestDirectory();
+        var clock = new RamOptimizerTestClock();
+        var store = new RamJsonStateStore(temp.Path("ram-ui.json"), clock);
+        var state = RamOptimizerState.CreateNew(clock.UtcNow);
+        state.SelectedProfile = RamProfileKind.Balanced8;
+        state.ActiveOperation = new RamOperationRecord
+        {
+            OperationId = "operacao-interrompida",
+            Kind = RamOperationKind.ApplyProfile,
+            Status = RamOperationStatus.InProgress,
+            Profile = RamProfileKind.Balanced8,
+            StartedAtUtc = clock.UtcNow,
+            Items = new List<RamStartupChange>(),
+        };
+        store.Save(state);
+
+        // Nova entrada na página = aplicativo reaberto depois de cair no meio da operação.
+        var context = new PresentationContext(store);
+        await context.Controller.EnterAsync();
+
+        Assert.Null(context.Controller.State.ActiveOperation);
+        var history = context.Controller.History.Single(o => o.OperationId == "operacao-interrompida");
+        Assert.Equal(RamOperationStatus.Uncertain, history.Status);
+        Assert.Contains("interrompida", context.Controller.Notice ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, context.Registry.WriteAttempts);
+
+        // O diário corrigido já foi persistido: reabrir de novo não repete o aviso.
+        var second = new PresentationContext(store);
+        await second.Controller.EnterAsync();
+        Assert.Null(second.Controller.State.ActiveOperation);
+        Assert.DoesNotContain("interrompida", second.Controller.Notice ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Disable_interrompido_apos_a_escrita_vira_alteracao_restauravel()
+    {
+        using var temp = new RamOptimizerTestDirectory();
+        var clock = new RamOptimizerTestClock();
+        var store = new RamJsonStateStore(temp.Path("ram-ui.json"), clock);
+
+        // Diário como ficaria se o processo morresse depois de escrever no registro, mas antes
+        // de promover a alteração para Changes: InProgress, item aplicado e Changes vazio.
+        var identity = ManageableItem("App", RamStartupSourceKind.CurrentUserRun).Identity;
+        var original = Enabled();
+        var applied = RamStartupBinaryFormat.CreateDisabled(clock.UtcNow);
+        var change = new RamStartupChange
+        {
+            Id = "mudanca-crash",
+            OperationId = "op-crash",
+            Profile = RamProfileKind.Essential4,
+            Status = RamChangeStatus.Applied,
+            Identity = identity,
+            Original = original,
+            Applied = applied,
+        };
+        var state = RamOptimizerState.CreateNew(clock.UtcNow);
+        state.SelectedProfile = RamProfileKind.Essential4;
+        state.ActiveOperation = new RamOperationRecord
+        {
+            OperationId = "op-crash",
+            Kind = RamOperationKind.ApplyProfile,
+            Status = RamOperationStatus.InProgress,
+            Profile = RamProfileKind.Essential4,
+            StartedAtUtc = clock.UtcNow,
+            Items = new List<RamStartupChange> { change },
+        };
+        store.Save(state);
+
+        // Reabrir o app: o registro já está com o valor desativado aplicado.
+        var context = new PresentationContext(store);
+        context.Registry.Current = RamStartupBinaryFormat.Clone(applied);
+        await context.Controller.EnterAsync();
+
+        Assert.Null(context.Controller.State.ActiveOperation);
+        var promoted = Assert.Single(context.Controller.State.Changes);
+        Assert.Equal("mudanca-crash", promoted.Id);
+        Assert.Equal(RamChangeStatus.Uncertain, promoted.Status);
+        Assert.Equal(0, context.Registry.WriteAttempts); // reconciliar nunca escreve no registro
+
+        // Entrar de novo não duplica a alteração promovida.
+        var second = new PresentationContext(store);
+        second.Registry.Current = RamStartupBinaryFormat.Clone(applied);
+        await second.Controller.EnterAsync();
+        Assert.Single(second.Controller.State.Changes);
+
+        // E a restauração pela interface volta o valor original.
+        var restored = await second.Controller.RestoreChangeAsync("mudanca-crash", true);
+        Assert.Equal(RamStartupOperationResultKind.Restored, restored.Kind);
+        Assert.Equal(original.DataBase64, second.Registry.Current.DataBase64);
+        Assert.Empty(second.Controller.State.Changes);
+    }
+
+    // ------------------------------ Fluxo APLICAR OTIMIZAÇÃO (D11)
+
+    private static RamStartupItem MeasuredItem(string name, ulong? workingSetBytes = 300UL * 1024 * 1024)
+    {
+        var item = ManageableItem(name, RamStartupSourceKind.CurrentUserRun);
+        item.WorkingSetBytes = workingSetBytes;
+        return item;
+    }
+
+    private static PresentationContext OptimizationContext(params RamStartupItem[] items)
+    {
+        var context = new PresentationContext();
+        context.Startup.Handler = () => items;
+        context.Registry.ByValueName = items.ToDictionary(
+            i => i.Identity.Source!.ValueName!, _ => Enabled(), StringComparer.OrdinalIgnoreCase);
+        return context;
+    }
+
+    private static RamOptimizationPlanItem PlanItem(RamOptimizationPlan plan, string name)
+        => plan.Items.Single(i => i.Item.DisplayName == name);
+
+    [Fact]
+    public async Task Essencial_classifica_gerenciaveis_como_A()
+    {
+        var context = OptimizationContext(MeasuredItem("leve"), MeasuredItem("sem-medicao", workingSetBytes: null));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var plan = context.Controller.PrepareOptimization();
+
+        Assert.Equal(RamOptimizationCategory.A, PlanItem(plan, "leve").Category);
+        Assert.Equal(RamOptimizationCategory.A, PlanItem(plan, "sem-medicao").Category);
+        Assert.Equal(0, plan.CountB);
+    }
+
+    [Fact]
+    public async Task Equilibrado_so_classifica_A_quem_tem_consumo_medido()
+    {
+        var context = OptimizationContext(MeasuredItem("medido"), MeasuredItem("nao-medido", workingSetBytes: null));
+        await context.Controller.EnterAsync(); // 8 GiB fake => recomendado Balanced8
+
+        var plan = context.Controller.PrepareOptimization();
+
+        Assert.Equal(RamProfileKind.Balanced8, plan.Profile);
+        Assert.Equal(RamOptimizationCategory.A, PlanItem(plan, "medido").Category);
+        Assert.Equal(RamOptimizationCategory.B, PlanItem(plan, "nao-medido").Category);
+    }
+
+    [Fact]
+    public async Task Desempenho_nao_tem_categoria_A()
+    {
+        var context = OptimizationContext(MeasuredItem("jogo"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Performance16);
+
+        var plan = context.Controller.PrepareOptimization();
+
+        Assert.Equal(0, plan.CountA);
+        Assert.Equal(RamOptimizationCategory.B, PlanItem(plan, "jogo").Category);
+    }
+
+    [Fact]
+    public async Task Perfil_selecionado_diferente_do_recomendado_e_respeitado()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        Assert.Equal(RamProfileKind.Balanced8, context.Controller.RecommendedProfile);
+        context.Controller.SelectProfile(RamProfileKind.Performance16);
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: false);
+
+        Assert.True(plan.SelectedDiffersFromRecommended);
+        Assert.Equal(RamProfileKind.Performance16, plan.Profile);
+        Assert.Equal(RamProfileKind.Performance16, context.Controller.SelectedProfile);
+        Assert.Equal(RamProfileKind.Performance16, context.Store.State!.SelectedProfile);
+        Assert.Empty(result.Applied); // B não confirmada: nada aplicado, escolha mantida
+        Assert.Equal(0, context.Registry.WriteAttempts);
+    }
+
+    [Fact]
+    public async Task Sem_itens_elegiveis_informa_que_nao_ha_otimizacao_segura()
+    {
+        var context = OptimizationContext(ReadOnlyItem("so-leitura", RamStartupSourceKind.MachineRun));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+
+        Assert.Equal(0, plan.ExecutableCount);
+        Assert.Empty(result.Applied);
+        Assert.Contains("Nenhuma otimização segura", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, context.Registry.WriteAttempts);
+    }
+
+    [Fact]
+    public async Task Categoria_A_executa_sem_confirmacao_especifica_e_B_nao()
+    {
+        var context = OptimizationContext(MeasuredItem("a-medido"), MeasuredItem("b-sem-medicao", workingSetBytes: null));
+        await context.Controller.EnterAsync(); // Balanced8
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: false);
+
+        Assert.Equal(new[] { "a-medido" }, result.Applied);
+        Assert.Contains(result.Skipped, s => s.DisplayName == "b-sem-medicao" && s.Category == RamOptimizationCategory.B);
+        Assert.Equal(Enabled().DataBase64, context.Registry.ByValueName!["b-sem-medicao"].DataBase64);
+        Assert.NotEqual(Enabled().DataBase64, context.Registry.ByValueName!["a-medido"].DataBase64);
+    }
+
+    [Fact]
+    public async Task Categoria_B_executa_com_confirmacao_especifica()
+    {
+        var context = OptimizationContext(MeasuredItem("a-medido"), MeasuredItem("b-sem-medicao", workingSetBytes: null));
+        await context.Controller.EnterAsync();
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+
+        Assert.Equal(2, result.Applied.Count);
+        Assert.Contains("a-medido", result.Applied);
+        Assert.Contains("b-sem-medicao", result.Applied);
+        Assert.Equal(RamProfileKind.Balanced8, context.Controller.State.Changes[0].Profile);
+    }
+
+    [Fact]
+    public async Task Item_proibido_nunca_e_executado()
+    {
+        var machine = ReadOnlyItem("maquina", RamStartupSourceKind.MachineRun);
+        var context = OptimizationContext(machine, MeasuredItem("ok"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var plan = context.Controller.PrepareOptimization();
+        Assert.Equal(RamOptimizationCategory.C, PlanItem(plan, "maquina").Category);
+
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+
+        Assert.Equal(new[] { "ok" }, result.Applied);
+        Assert.Contains(result.Skipped, s => s.DisplayName == "maquina" && s.Category == RamOptimizationCategory.C);
+        Assert.Equal(1, context.Registry.WriteCount); // só o item permitido escreveu
+    }
+
+    [Fact]
+    public async Task Falha_no_backup_nao_escreve_nada()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        context.Store.FailAllSaves = true;
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+
+        Assert.Empty(result.Applied);
+        Assert.Contains(result.Failed, f => f.DisplayName == "app");
+        Assert.Equal(0, context.Registry.WriteAttempts);
+        Assert.Equal(Enabled().DataBase64, context.Registry.ByValueName!["app"].DataBase64);
+    }
+
+    [Fact]
+    public async Task Falha_na_escrita_e_registrada_sem_aplicar()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        context.Registry.FailWritesFor.Add("app");
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+
+        Assert.Empty(result.Applied);
+        Assert.Contains(result.Failed, f => f.DisplayName == "app");
+        Assert.Equal(Enabled().DataBase64, context.Registry.ByValueName!["app"].DataBase64);
+    }
+
+    [Fact]
+    public async Task Conflito_externo_antes_da_execucao_pula_o_item_sem_escrever()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        context.Registry.ByValueName!["app"] = Enabled(0x06); // mudou depois da análise
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+
+        Assert.Empty(result.Applied);
+        Assert.Contains(result.Skipped, s => s.DisplayName == "app");
+        Assert.Equal(0, context.Registry.WriteAttempts);
+    }
+
+    [Fact]
+    public async Task Execucao_parcial_aplica_um_e_falha_outro()
+    {
+        var context = OptimizationContext(MeasuredItem("bom"), MeasuredItem("ruim"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        context.Registry.FailWritesFor.Add("ruim");
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: false);
+
+        Assert.Equal(new[] { "bom" }, result.Applied);
+        Assert.Contains(result.Failed, f => f.DisplayName == "ruim");
+        Assert.Single(context.Controller.State.Changes);
+    }
+
+    [Fact]
+    public async Task Cancelamento_no_meio_aplica_o_que_deu_e_pula_o_restante()
+    {
+        var context = OptimizationContext(MeasuredItem("primeiro"), MeasuredItem("segundo"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        using var cts = new CancellationTokenSource();
+        int progressCalls = 0;
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            plan, includeCategoryB: false, cts.Token,
+            _ => { if (++progressCalls == 1) cts.Cancel(); });
+
+        Assert.True(result.Cancelled);
+        Assert.Equal(new[] { "primeiro" }, result.Applied);
+        Assert.Contains(result.Skipped, s => s.DisplayName == "segundo");
+        Assert.Equal(Enabled().DataBase64, context.Registry.ByValueName!["segundo"].DataBase64);
+    }
+
+    [Fact]
+    public async Task Dupla_execucao_simultanea_segunda_volta_ocupada()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        context.Registry.WriteHook = () => { entered.Set(); release.Wait(TimeSpan.FromSeconds(10)); };
+
+        var plan = context.Controller.PrepareOptimization();
+        var first = context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)), "a primeira execução deveria ter começado a escrever");
+            var second = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: true);
+            Assert.True(second.Busy);
+            Assert.Empty(second.Applied);
+        }
+        finally { release.Set(); }
+
+        var firstResult = await first;
+        Assert.Equal(new[] { "app" }, firstResult.Applied);
+        Assert.Equal(1, context.Registry.WriteCount);
+    }
+
+    [Fact]
+    public async Task Metricas_indisponiveis_nao_impedem_a_aplicacao()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        context.Memory.Handler = () => throw new IOException("métricas indisponíveis (simulado)");
+        await context.Controller.EnterAsync();
+        Assert.Null(context.Controller.Metrics);
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var plan = context.Controller.PrepareOptimization();
+        Assert.Null(plan.MetricsBefore);
+
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: false);
+        Assert.Equal(new[] { "app" }, result.Applied);
+        Assert.Null(result.MetricsBefore);
+    }
+
+    [Fact]
+    public async Task Aplicacao_sinaliza_reinicializacao_pendente_sem_reiniciar()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+
+        Assert.True(result.RestartRequired);
+        Assert.True(context.Controller.State.RestartPending);
+        Assert.Contains("próximo logon ou reinicialização", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Valores_antes_depois_e_metricas_no_resultado()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        string before = context.Registry.ByValueName!["app"].DataBase64!;
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+
+        Assert.Equal(new[] { "app" }, result.Applied);
+        Assert.NotEqual(before, context.Registry.ByValueName!["app"].DataBase64);
+        Assert.NotNull(result.MetricsBefore);
+        Assert.NotNull(result.MetricsAfter);
+        Assert.Equal(result.MetricsBefore!.InstalledBytes, result.MetricsAfter!.InstalledBytes);
+    }
+
+    [Fact]
+    public async Task Diario_persiste_e_alteracao_sobrevive_a_nova_instancia()
+    {
+        using var temp = new RamOptimizerTestDirectory();
+        var store = new RamJsonStateStore(temp.Path("ram-ui.json"), new RamOptimizerTestClock());
+        var item = MeasuredItem("app");
+        var context = new PresentationContext(store);
+        context.Startup.Handler = () => new[] { item };
+        context.Registry.ByValueName = new Dictionary<string, RamRegistrySnapshot>(StringComparer.OrdinalIgnoreCase)
+            { ["app"] = Enabled() };
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+        Assert.Equal(new[] { "app" }, result.Applied);
+        string changeId = context.Controller.State.Changes[0].Id;
+
+        var second = new PresentationContext(store);
+        second.Startup.Handler = () => new[] { item };
+        second.Registry.ByValueName = context.Registry.ByValueName;
+        await second.Controller.EnterAsync();
+
+        var persisted = Assert.Single(second.Controller.State.Changes);
+        Assert.Equal(changeId, persisted.Id);
+        Assert.Equal(RamChangeStatus.Applied, persisted.Status);
+    }
+
+    [Fact]
+    public async Task Falha_na_persistencia_final_nao_declara_aplicado()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        // Save 1 = diário (antes da escrita); o próximo save é o resultado final.
+        context.Store.FailOnSaveNumber = context.Store.SaveCount + 2;
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+
+        Assert.Empty(result.Applied); // incerto não é sucesso
+        Assert.Contains(result.Failed, f => f.DisplayName == "app");
+    }
+
+    [Fact]
+    public async Task Restaurar_depois_de_aplicar_volta_o_original()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var applied = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+        Assert.Equal(new[] { "app" }, applied.Applied);
+        string changeId = context.Controller.State.Changes[0].Id;
+
+        var restored = await context.Controller.RestoreChangeAsync(changeId, true);
+
+        Assert.Equal(RamStartupOperationResultKind.Restored, restored.Kind);
+        Assert.Equal(Enabled().DataBase64, context.Registry.ByValueName!["app"].DataBase64);
+        Assert.Empty(context.Controller.State.Changes);
+    }
+
+    [Fact]
+    public async Task Restaurar_com_conflito_externo_e_recusado_e_mantem_a_alteracao()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+        string changeId = context.Controller.State.Changes[0].Id;
+        context.Registry.ByValueName!["app"] = Enabled(0x06); // alguém mexeu depois
+
+        var restored = await context.Controller.RestoreChangeAsync(changeId, true);
+
+        Assert.Equal(RamStartupOperationResultKind.ExternalConflict, restored.Kind);
+        Assert.Single(context.Controller.State.Changes);
+        Assert.Equal(Enabled(0x06).DataBase64, context.Registry.ByValueName!["app"].DataBase64);
+    }
+
+    [Fact]
+    public async Task Progresso_que_lanca_nao_aborta_a_aplicacao()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false,
+            progress: _ => throw new InvalidOperationException("janela fechando (simulado)"));
+
+        Assert.Equal(new[] { "app" }, result.Applied);
+        Assert.Single(context.Controller.State.Changes);
+    }
+
+    [Fact]
+    public async Task Zero_aplicados_nao_sinaliza_reinicializacao_nova()
+    {
+        var context = OptimizationContext(MeasuredItem("app"));
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Essential4);
+        context.Registry.FailWritesFor.Add("app");
+        // Pendência antiga de outra sessão não pode ser atribuída a este lote vazio.
+        context.Controller.State.RestartPending = true;
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+
+        Assert.Empty(result.Applied);
+        Assert.False(result.RestartRequired);
+    }
+
+    [Fact]
+    public async Task Cancelamento_com_restante_so_categoria_B_tambem_e_cancelamento()
+    {
+        var context = OptimizationContext(MeasuredItem("a"), MeasuredItem("b", workingSetBytes: null));
+        await context.Controller.EnterAsync(); // Balanced8: a=A, b=B
+        using var cts = new CancellationTokenSource();
+        int calls = 0;
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false, cts.Token,
+            _ => { if (++calls == 1) cts.Cancel(); });
+
+        Assert.True(result.Cancelled);
+        Assert.Equal(new[] { "a" }, result.Applied);
+    }
+
     private static string ProjectFile(string name)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -491,6 +1022,12 @@ public sealed class RamOptimizerPresentationTests
         public int WriteAttempts => WriteCount + DeleteValueCount + DeleteKeyCount;
         public bool ThrowAfterWrite { get; set; }
 
+        // Modo por valor (fluxos com vários itens): cada nome de valor tem seu snapshot,
+        // permitindo falha dirigida por item e escrita bloqueante para testes de concorrência.
+        public Dictionary<string, RamRegistrySnapshot>? ByValueName { get; set; }
+        public HashSet<string> FailWritesFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Action? WriteHook { get; set; }
+
         public IReadOnlyList<RamRegistryValueInfo> ReadValues(RamRegistryHiveKind hive, RamRegistryViewKind view, string keyPath)
             => Array.Empty<RamRegistryValueInfo>();
 
@@ -501,17 +1038,24 @@ public sealed class RamOptimizerPresentationTests
                 _throwNextRead = false;
                 throw new IOException("falha posterior simulada");
             }
+            if (ByValueName != null && ByValueName.TryGetValue(location.ValueName, out var byName))
+                return RamStartupBinaryFormat.Clone(byName);
             return RamStartupBinaryFormat.Clone(Current);
         }
 
         public void WriteBinary(RamRegistryLocation location, byte[] data)
         {
+            WriteHook?.Invoke();
+            if (FailWritesFor.Contains(location.ValueName))
+                throw new IOException("escrita simulada falhou: " + location.ValueName);
             WriteCount++;
             if (!RamStartupIdentityRules.IsWritableApproval(location)) throw new UnauthorizedAccessException();
-            Current = new RamRegistrySnapshot
+            var written = new RamRegistrySnapshot
             {
                 KeyExisted = true, ValueExisted = true, Kind = "Binary", DataBase64 = Convert.ToBase64String(data),
             };
+            if (ByValueName != null) ByValueName[location.ValueName] = written;
+            else Current = written;
             if (ThrowAfterWrite) _throwNextRead = true;
         }
 
@@ -533,6 +1077,8 @@ public sealed class RamOptimizerPresentationTests
         public RamOptimizerState? State { get; private set; }
         public int SaveCount { get; private set; }
         public bool Corrupt { get; set; }
+        public bool FailAllSaves { get; set; }
+        public int FailOnSaveNumber { get; set; } // 0 = nunca; falha quando SaveCount atinge este número
 
         public RamStateLoadResult Load()
         {
@@ -545,6 +1091,8 @@ public sealed class RamOptimizerPresentationTests
         public void Save(RamOptimizerState state)
         {
             SaveCount++;
+            if (FailAllSaves || (FailOnSaveNumber > 0 && SaveCount == FailOnSaveNumber))
+                throw new IOException("persistência simulada falhou");
             state.UpdatedAtUtc = Now;
             var errors = RamOptimizerStateValidator.Validate(state);
             if (errors.Count > 0) throw new InvalidOperationException(string.Join(" · ", errors));

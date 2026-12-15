@@ -235,6 +235,8 @@ public enum RamStateLoadStatus
     Loaded,
     Recovered,
     Corrupt,
+    /// <summary>O arquivo existe mas não pôde ser lido agora (em uso/negado): não é corrupção.</summary>
+    Unavailable,
 }
 
 public sealed record RamStateLoadResult(

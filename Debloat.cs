@@ -272,7 +272,8 @@ public static class DebloatCatalog
                     (Registry.CurrentUser, ContextMenuKey, ""),
                     (Registry.CurrentUser, ContextMenuParent, ""),
                 });
-                using var k = Registry.CurrentUser.CreateSubKey(ContextMenuKey);
+                using var k = Registry.CurrentUser.CreateSubKey(ContextMenuKey)
+                              ?? throw new InvalidOperationException("sem acesso à chave do menu de contexto");
                 k.SetValue("", "", RegistryValueKind.String);
                 return null;
             },

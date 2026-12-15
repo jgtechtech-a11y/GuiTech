@@ -53,14 +53,27 @@ public partial class MainWindow
         _gpuBenchActive = true;
         bool overlayWasOn = ChkOverlay.IsChecked == true;
         if (overlayWasOn) ChkOverlay.IsChecked = false;
-        var r = await Task.Factory.StartNew(bench.Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        timer.Stop();
-        _gpuBenchActive = false;
-        if (overlayWasOn) ChkOverlay.IsChecked = true;
-        SetGameBenchRunning(BtnRtBench, false);
-        RtProgress.ScaleX = 0;
-        RtFpsNow.Text = "—";
-        RtPhase.Text = "—";
+        GpuRtResult? r;
+        try
+        {
+            r = await Task.Factory.StartNew(bench.Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            // Falha no meio do teste não pode deixar sensores/overlay pausados e os botões presos.
+            RtStatus.Text = "Falhou: " + ex.Message;
+            return;
+        }
+        finally
+        {
+            timer.Stop();
+            _gpuBenchActive = false;
+            if (overlayWasOn) ChkOverlay.IsChecked = true;
+            SetGameBenchRunning(BtnRtBench, false);
+            RtProgress.ScaleX = 0;
+            RtFpsNow.Text = "—";
+            RtPhase.Text = "—";
+        }
 
         if (r == null)
         {

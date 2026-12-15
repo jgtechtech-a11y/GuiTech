@@ -172,6 +172,7 @@ public partial class MainWindow
 
         var parts = new List<string> { $"Liberado {CleanTarget.Format(report.FreedBytes)} ({report.Deleted:N0} arquivos apagados)" };
         if (report.Kept > 0) parts.Add($"{report.Kept:N0} arquivos ficaram por estarem em uso");
+        if (report.Denied > 0) parts.Add($"{report.Denied:N0} exigem administrador (abra o Gui_Tech como administrador)");
         CleanResult.Text = string.Join(" · ", parts) + ". Toque em ANALISAR para conferir.";
     }
 

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -8,10 +10,16 @@ namespace GuiTech;
 public partial class MainWindow
 {
     private RamOptimizerPageController? _ramPage;
+    private CancellationTokenSource? _ramApplyCts;
     private DispatcherTimer? _ramUiTimer;
     private bool _ramPageActive;
     private bool _ramProfileUpdating;
     private int _ramUiTicks;
+
+    // Aviso de ação do usuário (aplicar/reverter). Precisa sobreviver às atualizações
+    // automáticas da página: o timer de 5 s reescreve os textos de status.
+    private string? _ramNotice;
+    private string? _ramNoticeDetail;
 
     private RamOptimizerPageController RamPage => _ramPage ??= new RamOptimizerPageController(
         new WindowsRamMemorySource(),
@@ -43,6 +51,7 @@ public partial class MainWindow
     {
         _ramPageActive = false;
         _ramUiTimer?.Stop();
+        _ramApplyCts?.Cancel(); // sair da página cancela entre itens, sem escrita pela metade
         _ramPage?.Leave();
     }
 
@@ -72,32 +81,150 @@ public partial class MainWindow
     private async void RamRefresh_Click(object sender, RoutedEventArgs e)
     {
         if (!_ramPageActive) return;
+        ClearRamNotice();
         RamPageStatus.Text = "Atualizando leituras…";
         await RamPage.RefreshAllAsync();
         if (_ramPageActive) UpdateRamOptimizerPage();
     }
 
-    private void RamApplyProfile_Click(object sender, RoutedEventArgs e)
+    private async void RamApplyOptimization_Click(object sender, RoutedEventArgs e)
     {
-        if (!_ramPageActive) return;
-        var profile = RamPage.SelectedProfile;
-        string perfil;
-        RamPageStatus.Text = "Aplicando perfil…";
+        if (!_ramPageActive || RamPage.OperationBusy) return;
+        ClearRamNotice();
         try
         {
-            RamPage.SelectProfile(profile);
-            perfil = RamProfiles.GetPolicy(profile).Title;
-            RamLastResult.Text = $"Perfil {perfil} aplicado. O efeito ocorre ao reiniciar o computador.";
+            RamPageStatus.Text = "Analisando inicialização…";
+            await RamPage.RefreshMetricsAsync();
+            await RamPage.RefreshStartupAsync();
+            if (!_ramPageActive) return;
+
+            var plan = RamPage.PrepareOptimization();
+            string scope = BuildRamOptimizationScope(plan);
+            if (plan.ExecutableCount == 0)
+            {
+                _ramNotice = "Nenhuma otimização segura disponível no momento para este perfil.";
+                _ramNoticeDetail = scope;
+                UpdateRamOptimizerPage();
+                return;
+            }
+
+            bool includeB = false;
+            if (plan.CountB > 0)
+            {
+                // Sim = A+B · Não = só A (B ignorada) · Cancelar = nada. Sem isto, "Não" seria
+                // lido como recusa total enquanto a categoria A era aplicada mesmo assim.
+                var answerB = MessageBox.Show(this,
+                    scope + "\n\nOs itens de categoria B exigem confirmação específica.\n" +
+                    "Sim: aplicar A e B · Não: aplicar só A (B ignorada) · Cancelar: não aplicar nada.",
+                    "RAM OPTIMIZER · Confirmar categoria B", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (answerB == MessageBoxResult.Cancel) return;
+                includeB = answerB == MessageBoxResult.Yes;
+            }
+            else
+            {
+                var answer = MessageBox.Show(this,
+                    scope + "\n\nAplicar as otimizações seguras listadas? Cada item terá backup e diário " +
+                    "confirmados antes da escrita e poderá ser restaurado depois.",
+                    "RAM OPTIMIZER · Confirmar aplicação", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer != MessageBoxResult.Yes) return;
+            }
+            if (!_ramPageActive) return;
+
+            _ramApplyCts?.Dispose();
+            _ramApplyCts = new CancellationTokenSource();
+            _ramNotice = "Aplicando otimizações…";
+            _ramNoticeDetail = "Aplicando otimizações…";
+            UpdateRamOptimizerPage(); // desabilita o botão já no início (OperationBusy)
+            var result = await RamPage.ExecuteOptimizationAsync(plan, includeB, _ramApplyCts.Token, msg =>
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_ramPageActive) { RamPageStatus.Text = msg; RamLastResult.Text = msg; }
+                })));
+            if (!_ramPageActive) return;
+
+            _ramNotice = result.Message;
+            _ramNoticeDetail = BuildRamOptimizationReport(result);
+            UpdateRamOptimizerPage();
+
+            if (result.RestartRequired)
+                OfferRamReboot();
         }
         catch (Exception ex)
         {
-            RamLastResult.Text = ex.Message;
-            RamPageStatus.Text = "Falha ao aplicar perfil.";
+            _ramNotice = "Falha ao aplicar a otimização: " + ex.Message;
+            _ramNoticeDetail = ex.Message;
+            try { if (_ramPageActive) UpdateRamOptimizerPage(); } catch { }
+        }
+    }
+
+    private static string BuildRamOptimizationScope(RamOptimizationPlan plan)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Perfil selecionado: {RamProfiles.GetPolicy(plan.Profile).Title}" +
+                      (plan.SelectedDiffersFromRecommended ? " (diferente do recomendado — a sua seleção foi mantida)" : ""));
+        if (plan.MetricsBefore is { } m)
+            sb.AppendLine($"RAM: {RamMetricText.GiB(m.InstalledBytes)} instalada · {RamMetricText.GiB(m.AvailableBytes)} disponível · " +
+                          $"{RamMetricText.Percent(m.UtilizationPercent)} em uso · commit {RamMetricText.GiB(m.CommittedBytes)}");
+        else
+            sb.AppendLine("RAM: métricas indisponíveis nesta amostra");
+
+        void List(string title, RamOptimizationCategory category)
+        {
+            var names = plan.Items.Where(i => i.Category == category).Select(i => i.Item.DisplayName).ToList();
+            if (names.Count == 0) return;
+            sb.AppendLine();
+            sb.AppendLine(title);
+            foreach (var n in names.Take(15)) sb.AppendLine("• " + n);
+            if (names.Count > 15) sb.AppendLine($"• … e mais {names.Count - 15}");
+        }
+
+        List($"Categoria A — seguras e reversíveis ({plan.CountA}):", RamOptimizationCategory.A);
+        List($"Categoria B — exigem confirmação específica ({plan.CountB}):", RamOptimizationCategory.B);
+        List($"Categoria C — nunca executadas aqui ({plan.CountC}):", RamOptimizationCategory.C);
+        sb.AppendLine();
+        sb.Append("Nenhum processo será encerrado e nenhum serviço essencial será tocado. " +
+                  "As alterações valem no próximo logon ou reinicialização.");
+        return sb.ToString();
+    }
+
+    private static string BuildRamOptimizationReport(RamOptimizationResult result)
+    {
+        var sb = new StringBuilder(result.Message);
+        if (result.Applied.Count > 0)
+            sb.AppendLine().Append("Aplicadas: ").Append(string.Join(", ", result.Applied) + ".");
+        foreach (var f in result.Failed)
+            sb.AppendLine().Append($"Falha em {f.DisplayName}: {f.Detail}");
+        foreach (var s in result.Skipped)
+            sb.AppendLine().Append($"Ignorada ({s.DisplayName}): {s.Detail}");
+        if (result.MetricsBefore is { } before && result.MetricsAfter is { } after)
+            sb.AppendLine().Append($"Disponível antes: {RamMetricText.GiB(before.AvailableBytes)} · depois: {RamMetricText.GiB(after.AvailableBytes)} " +
+                                   "(memória disponível não é memória fisicamente liberada).");
+        return sb.ToString();
+    }
+
+    /// <summary>A reinicialização é apenas oferecida — nunca executada sem autorização explícita
+    /// nesta caixa de diálogo, e nunca como teatro de conclusão.</summary>
+    private void OfferRamReboot()
+    {
+        var answer = MessageBox.Show(this,
+            "As alterações aplicadas só valem no próximo logon ou reinicialização.\n\nReiniciar o Windows agora?",
+            "RAM OPTIMIZER · Reinicialização", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+        {
+            _ramNoticeDetail = (_ramNoticeDetail ?? "") + " Reinicie quando for conveniente para o efeito valer.";
             UpdateRamOptimizerPage();
             return;
         }
+        try
+        {
+            Process.Start(new ProcessStartInfo("shutdown", "/r /t 10") { UseShellExecute = false, CreateNoWindow = true });
+            _ramNoticeDetail = (_ramNoticeDetail ?? "") + " Reinicialização agendada em 10 segundos.";
+        }
+        catch (Exception ex)
+        {
+            _ramNotice = "Não foi possível agendar a reinicialização: " + ex.Message;
+        }
         UpdateRamOptimizerPage();
-        RamPageStatus.Text = $"Perfil {perfil} aplicado · efeito após reiniciar o PC.";
     }
 
     private async void RamRevert_Click(object sender, RoutedEventArgs e)
@@ -115,13 +242,15 @@ public partial class MainWindow
         try
         {
             var result = await RamPage.RestoreAllChangesAsync(true);
+            _ramNotice = result.Message;
+            _ramNoticeDetail = result.Message;
             RamLastResult.Text = result.Message;
             RamPageStatus.Text = result.Message;
         }
         catch (Exception ex)
         {
-            RamLastResult.Text = ex.Message;
-            RamPageStatus.Text = "Falha ao reverter alterações.";
+            _ramNotice = "Falha ao reverter alterações: " + ex.Message;
+            _ramNoticeDetail = ex.Message;
         }
         UpdateRamOptimizerPage();
     }
@@ -129,6 +258,7 @@ public partial class MainWindow
     private void RamProfile_Checked(object sender, RoutedEventArgs e)
     {
         if (_ramProfileUpdating || !_ramPageActive || sender is not RadioButton { Tag: string tag }) return;
+        ClearRamNotice(); // trocar o perfil volta o status para a leitura padrão
         var profile = tag switch
         {
             "4" => RamProfileKind.Essential4,
@@ -156,6 +286,7 @@ public partial class MainWindow
 
     private async void RamPreview_Click(object sender, RoutedEventArgs e)
     {
+        ClearRamNotice();
         RamStartupPreview preview;
         try { preview = RamPage.CreateSelectedPreview(); }
         catch (Exception ex)
@@ -184,6 +315,7 @@ public partial class MainWindow
 
     private async void RamRestore_Click(object sender, RoutedEventArgs e)
     {
+        ClearRamNotice();
         if (sender is not FrameworkElement { Tag: string changeId }) return;
         var change = RamPage.State.Changes.FirstOrDefault(c => c.Id == changeId);
         string name = change?.Identity.Source?.ValueName ?? change?.Identity.StartupFilePath ?? "entrada selecionada";
@@ -242,6 +374,7 @@ public partial class MainWindow
             ? "Nenhum aplicativo selecionado. Selecione apenas uma entrada marcada como gerenciável."
             : $"Selecionado: {page.SelectedStartupItem.DisplayName} · {page.SelectedStartupItem.Detail}";
         RamPreviewButton.IsEnabled = page.CanPreviewSelected;
+        RamApplyButton.IsEnabled = !page.OperationBusy && !page.StateReadOnly;
 
         RamChangesList.ItemsSource = page.State.Changes.Select(c => new RamChangeDisplay(c)).ToList();
         RamChangesEmpty.Text = page.State.Changes.Count == 0 ? "Nenhuma alteração aguardando restauração." : "";
@@ -250,8 +383,26 @@ public partial class MainWindow
 
         RamStateText.Text = "Situação: " + RamStatusText(page.State.Status) +
                             (page.State.RestartPending ? " · efeito no próximo logon/reinicialização" : "");
-        RamPageStatus.Text = page.Error ?? page.Notice ?? $"Leituras atualizadas às {DateTime.Now:HH:mm:ss} · sem otimização automática";
-        if (!string.IsNullOrWhiteSpace(page.LastOperationMessage)) RamLastResult.Text = page.LastOperationMessage;
+
+        // O aviso de ação do usuário (aplicar/reverter) tem prioridade: antes o timer de 5 s
+        // reescrevia este texto e a mensagem de "reinicie o PC" desaparecia da tela.
+        if (_ramNotice != null)
+        {
+            RamPageStatus.Text = _ramNotice;
+            RamLastResult.Text = _ramNoticeDetail ?? _ramNotice;
+        }
+        else
+        {
+            RamPageStatus.Text = page.Error ?? page.Notice ?? $"Leituras atualizadas às {DateTime.Now:HH:mm:ss} · sem otimização automática";
+            if (!string.IsNullOrWhiteSpace(page.LastOperationMessage)) RamLastResult.Text = page.LastOperationMessage;
+        }
+    }
+
+    /// <summary>Descarta o aviso fixo para que a próxima leitura volte ao texto padrão.</summary>
+    private void ClearRamNotice()
+    {
+        _ramNotice = null;
+        _ramNoticeDetail = null;
     }
 
     private static string RamStatusText(RamOptimizerStatus status) => status switch

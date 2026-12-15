@@ -2,6 +2,47 @@ namespace GuiTech;
 
 public sealed record RamStartupGroup(string Name, IReadOnlyList<RamStartupItem> Items);
 
+/// <summary>Categoria de risco de uma ação do fluxo "Aplicar otimização".</summary>
+public enum RamOptimizationCategory
+{
+    /// <summary>Segura e reversível dentro da política do perfil selecionado: executa no fluxo
+    /// que o usuário iniciou e cujo escopo foi apresentado.</summary>
+    A,
+    /// <summary>Exige confirmação específica do usuário antes de executar.</summary>
+    B,
+    /// <summary>Proibida neste fluxo (somente leitura, não gerenciável ou fora do limite de escrita).</summary>
+    C,
+}
+
+public sealed record RamOptimizationPlanItem(RamStartupItem Item, RamOptimizationCategory Category, string Reason);
+
+/// <summary>Escopo congelado da aplicação: perfil escolhido pelo usuário (nunca trocado pelo
+/// recomendado), métricas do momento e cada item classificado.</summary>
+public sealed record RamOptimizationPlan(
+    RamProfileKind Profile,
+    bool SelectedDiffersFromRecommended,
+    RamMetricsSnapshot? MetricsBefore,
+    IReadOnlyList<RamOptimizationPlanItem> Items)
+{
+    public int CountA => Items.Count(i => i.Category == RamOptimizationCategory.A);
+    public int CountB => Items.Count(i => i.Category == RamOptimizationCategory.B);
+    public int CountC => Items.Count(i => i.Category == RamOptimizationCategory.C);
+    public int ExecutableCount => CountA + CountB;
+}
+
+public sealed record RamOptimizationItemOutcome(string DisplayName, RamOptimizationCategory Category, string Detail);
+
+public sealed record RamOptimizationResult(
+    IReadOnlyList<string> Applied,
+    IReadOnlyList<RamOptimizationItemOutcome> Failed,
+    IReadOnlyList<RamOptimizationItemOutcome> Skipped,
+    bool Cancelled,
+    bool Busy,
+    bool RestartRequired,
+    RamMetricsSnapshot? MetricsBefore,
+    RamMetricsSnapshot? MetricsAfter,
+    string Message);
+
 /// <summary>
 /// Estado e ciclo de vida da página, sem dependência de WPF. Não possui timer nem monitoramento
 /// permanente. Toda escrita transacional continua exclusivamente no serviço da D3.
@@ -164,22 +205,26 @@ public sealed class RamOptimizerPageController : IDisposable
         ThrowIfDisposed();
         _ = RamProfiles.GetPolicy(profile);
         if (StateReadOnly) throw new InvalidOperationException("A seleção não pode ser persistida porque o estado está corrompido.");
+        // A operação em andamento grava o diário de reversão no mesmo arquivo. Salvar aqui um
+        // instantâneo anterior apagaria esse diário e a entrada desativada ficaria sem volta.
+        if (OperationBusy) throw new InvalidOperationException("Aguarde a operação atual terminar.");
 
         var previous = SelectedProfile;
         var previousPersisted = State.SelectedProfile;
+        var previousApplied = State.AppliedProfile;
         try
         {
             SelectedProfile = profile;
             State.SelectedProfile = profile;
-            State.AppliedProfile = profile; // perfil aplicado fica visível no campo "APLICADO"
             _store.Save(State); // somente JSON; nenhuma configuração do Windows é alterada
             StartupGroups = BuildGroups(_startupItems, profile);
+            Error = null;
         }
         catch
         {
             SelectedProfile = previous;
             State.SelectedProfile = previousPersisted;
-            State.AppliedProfile = previousPersisted;
+            State.AppliedProfile = previousApplied;
             throw;
         }
     }
@@ -242,6 +287,179 @@ public sealed class RamOptimizerPageController : IDisposable
         return lastResult;
     }
 
+    /// <summary>
+    /// Classifica os itens de inicialização para o botão principal, respeitando o perfil
+    /// selecionado pelo usuário (o recomendado só é informado, nunca imposto):
+    /// Essencial classifica gerenciáveis como A (revisão ampla); Equilibrado só com consumo
+    /// medido nesta amostra; Desempenho não tem A — tudo executável é B. Fora de
+    /// HKCU Run gerenciável é sempre C (o limite atual de escrita não muda).
+    /// </summary>
+    public RamOptimizationPlan PrepareOptimization()
+    {
+        ThrowIfDisposed();
+        _ = RamProfiles.GetPolicy(SelectedProfile);
+        if (StateReadOnly)
+            throw new InvalidOperationException("O estado está somente leitura (arquivo em uso ou corrompido); nada será aplicado.");
+        if (OperationBusy)
+            throw new InvalidOperationException("Já existe uma operação em andamento.");
+
+        var items = _startupItems.Select(item => Categorize(item, SelectedProfile)).ToList();
+        return new RamOptimizationPlan(
+            SelectedProfile,
+            RecommendedProfile is { } recommended && recommended != SelectedProfile,
+            Metrics,
+            items);
+    }
+
+    private static RamOptimizationPlanItem Categorize(RamStartupItem item, RamProfileKind profile)
+    {
+        if (item.Identity.SourceKind != RamStartupSourceKind.CurrentUserRun)
+            return new(item, RamOptimizationCategory.C,
+                "Fora do limite atual de escrita (só HKCU Run é gravável neste fluxo) — somente leitura");
+        if (!item.Eligible || item.Status != RamStartupItemStatus.Manageable)
+            return new(item, RamOptimizationCategory.C,
+                item.IneligibilityReason ?? "Não gerenciável para alteração individual");
+
+        return profile switch
+        {
+            RamProfileKind.Essential4 => new(item, RamOptimizationCategory.A,
+                "Essencial: revisão ampla de item gerenciável (você viu o escopo antes de aplicar)"),
+            RamProfileKind.Performance16 => new(item, RamOptimizationCategory.B,
+                "Desempenho: nenhuma desativação automática — só com confirmação específica"),
+            _ => item.WorkingSetBytes is > 0
+                ? new(item, RamOptimizationCategory.A, "Equilibrado: consumo medido nesta amostra")
+                : new(item, RamOptimizationCategory.B, "Equilibrado: sem consumo medido nesta amostra — exige confirmação específica"),
+        };
+    }
+
+    /// <summary>
+    /// Executa o plano item a item pelo serviço jornalizado (backup+diário confirmados antes de
+    /// cada escrita, item revalidado na hora). Categoria B só roda com
+    /// <paramref name="includeCategoryB"/>; C nunca roda. Segunda chamada concorrente volta
+    /// <see cref="RamOptimizationResult.Busy"/> sem tocar em nada.
+    /// </summary>
+    public async Task<RamOptimizationResult> ExecuteOptimizationAsync(
+        RamOptimizationPlan plan,
+        bool includeCategoryB,
+        CancellationToken cancellationToken = default,
+        Action<string>? progress = null)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(plan);
+        if (Interlocked.Exchange(ref _operationBusy, 1) != 0)
+        {
+            return new RamOptimizationResult(
+                Array.Empty<string>(), Array.Empty<RamOptimizationItemOutcome>(), Array.Empty<RamOptimizationItemOutcome>(),
+                Cancelled: false, Busy: true, RestartRequired: false,
+                plan.MetricsBefore, Metrics,
+                "Já existe uma otimização ou operação em andamento.");
+        }
+
+        try
+        {
+            var core = await Task.Run(
+                () => ExecuteOptimizationCore(plan, includeCategoryB, cancellationToken, progress),
+                CancellationToken.None);
+            CurrentPreview = null;
+            LoadState();
+            if (IsActive)
+            {
+                await RefreshStartupAsync();
+                await RefreshMetricsAsync();
+            }
+            var result = core with
+            {
+                RestartRequired = core.Applied.Count > 0 && State.RestartPending,
+                MetricsAfter = Metrics,
+                Message = State.RestartPending && core.Applied.Count > 0
+                    ? core.Message + " As alterações valem no próximo logon ou reinicialização."
+                    : core.Message,
+            };
+            LastOperationMessage = result.Message;
+            return result;
+        }
+        finally { Interlocked.Exchange(ref _operationBusy, 0); }
+    }
+
+    private RamOptimizationResult ExecuteOptimizationCore(
+        RamOptimizationPlan plan, bool includeCategoryB, CancellationToken cancellationToken, Action<string>? progress)
+    {
+        var applied = new List<string>();
+        var failed = new List<RamOptimizationItemOutcome>();
+        var skipped = new List<RamOptimizationItemOutcome>();
+        bool cancelled = false;
+        int total = plan.Items.Count(i => i.Category != RamOptimizationCategory.C);
+        int done = 0;
+
+        // Progresso é só observação: uma exceção do chamador (ex.: janela fechando) nunca pode
+        // abortar o lote nem deixar o estado em memória atrás do diário já gravado.
+        void Report(string message)
+        {
+            try { progress?.Invoke(message); } catch { }
+        }
+
+        foreach (var entry in plan.Items)
+        {
+            string name = entry.Item.DisplayName;
+            if (entry.Category == RamOptimizationCategory.C)
+            {
+                skipped.Add(new(name, entry.Category, entry.Reason));
+                continue;
+            }
+            if (cancellationToken.IsCancellationRequested)
+            {
+                cancelled = true;
+                skipped.Add(new(name, entry.Category, "Cancelado antes da execução"));
+                done++;
+                continue;
+            }
+            if (entry.Category == RamOptimizationCategory.B && !includeCategoryB)
+            {
+                skipped.Add(new(name, entry.Category, "Categoria B não confirmada especificamente — não executada"));
+                done++;
+                continue;
+            }
+
+            Report($"Aplicando ({done + 1}/{total}): {name}…");
+            RamStartupPreview preview;
+            try { preview = _startupService.CreatePreview(entry.Item, plan.Profile); }
+            catch (Exception ex)
+            {
+                failed.Add(new(name, entry.Category, "Pré-verificação: " + ex.Message));
+                done++;
+                continue;
+            }
+
+            var result = _startupService.Disable(preview, confirmed: true);
+            switch (result.Kind)
+            {
+                case RamStartupOperationResultKind.Applied:
+                    applied.Add(name);
+                    break;
+                case RamStartupOperationResultKind.Uncertain:
+                    failed.Add(new(name, entry.Category, result.Message));
+                    break;
+                case RamStartupOperationResultKind.ExternalConflict:
+                case RamStartupOperationResultKind.ReadOnly:
+                    skipped.Add(new(name, entry.Category, result.Message));
+                    break;
+                default:
+                    failed.Add(new(name, entry.Category, result.Message));
+                    break;
+            }
+            done++;
+            Report($"Aplicadas {applied.Count} de {total}…");
+        }
+
+        string message = cancelled
+            ? $"Aplicação cancelada: {applied.Count} aplicada(s), {failed.Count} falha(s), {skipped.Count} ignorada(s)."
+            : total == 0
+                ? "Nenhuma otimização segura disponível no momento para este perfil."
+                : $"Otimização concluída: {applied.Count} aplicada(s), {failed.Count} falha(s), {skipped.Count} ignorada(s).";
+        return new RamOptimizationResult(applied, failed, skipped, cancelled, Busy: false,
+            RestartRequired: false, plan.MetricsBefore, null, message);
+    }
+
     private async Task<RamStartupOperationResult> RunOperationAsync(Func<RamStartupOperationResult> operation)
     {
         if (Interlocked.Exchange(ref _operationBusy, 1) != 0)
@@ -274,16 +492,72 @@ public sealed class RamOptimizerPageController : IDisposable
         {
             State = loaded.State!;
             StateReadOnly = false;
+            // Um erro antigo (WMI pontual, falha de uma operação) não pode ficar na barra de
+            // status para sempre: a leitura nova deu certo, então ele deixou de ser verdade.
+            Error = null;
+            // Com uma operação em andamento nesta instância, o journal InProgress é dela —
+            // reconciliar aqui (reentrada na página) fecharia o item em voo como interrompido.
+            // A reconciliação acontece na próxima entrada com o controller ocioso.
+            string? reconciled = OperationBusy ? null : ReconcileInterruptedOperation();
             if (State.SelectedProfile is { } profile) SelectedProfile = RamProfiles.SelectManually(profile);
-            if (loaded.Status == RamStateLoadStatus.Recovered)
-                Notice = string.Join(" · ", loaded.Messages);
+            Notice = reconciled ?? (loaded.Status == RamStateLoadStatus.Recovered
+                ? string.Join(" · ", loaded.Messages)
+                : null);
         }
         else
         {
             State = RamOptimizerState.CreateNew(_clock.UtcNow);
             StateReadOnly = true;
-            Error = string.Join(" · ", loaded.Messages);
+            if (loaded.Status == RamStateLoadStatus.Unavailable)
+            {
+                // Arquivo em uso não é corrupção: não grava por cima do estado existente, mas
+                // também não acusa defeito nem bloqueia o arquivo no disco.
+                Notice = string.Join(" · ", loaded.Messages);
+                Error = null;
+            }
+            else
+            {
+                Error = string.Join(" · ", loaded.Messages);
+            }
         }
+    }
+
+    /// <summary>
+    /// Fecha o diário de uma operação que ficou "em andamento" (app fechado ou queda no meio).
+    /// Sem isso, ela nunca é mostrada e as próximas tentativas são recusadas com a mensagem
+    /// "existe uma operação anterior pendente de revisão" — sem nada para revisar.
+    /// </summary>
+    private string? ReconcileInterruptedOperation()
+    {
+        if (State.ActiveOperation is not { Status: RamOperationStatus.InProgress } pending) return null;
+
+        const string reason = "A operação foi interrompida antes de terminar (o aplicativo foi fechado).";
+        pending.Status = RamOperationStatus.Uncertain;
+        pending.CompletedAtUtc = _clock.UtcNow;
+        pending.Error = reason;
+
+        // Os itens do diário viram alterações incertas restauráveis. Sem promover para Changes,
+        // um Disable interrompido depois da escrita no registro ficava sem caminho de volta pela
+        // interface: o snapshot só existia no histórico. Restaurar a partir daqui é seguro porque
+        // o Restore compara o valor atual com Original/Applied antes de escrever qualquer coisa.
+        foreach (var item in pending.Items)
+        {
+            item.Status = RamChangeStatus.Uncertain;
+            item.Error = reason;
+            State.Changes.RemoveAll(c =>
+                string.Equals(c.Id, item.Id, StringComparison.OrdinalIgnoreCase) ||
+                (c.Identity != null && item.Identity != null &&
+                 string.Equals(c.Identity.Id, item.Identity.Id, StringComparison.OrdinalIgnoreCase)));
+            State.Changes.Add(item);
+        }
+
+        State.ActiveOperation = null;
+        State.Status = RamOptimizerStatus.Error;
+        State.LastError = reason;
+        RamOptimizerStartupService.AddHistory(State, pending);
+        try { _store.Save(State); }
+        catch (Exception ex) { return reason + " O aviso não pôde ser gravado: " + ex.Message; }
+        return reason + " Confira as entradas de inicialização antes de tentar de novo.";
     }
 
     private bool ShouldApply(int generation) => IsActive && !_disposed && generation == _generation;

@@ -166,6 +166,51 @@ public sealed class RamOptimizerStateTests
     }
 
     [Fact]
+    public void Arquivo_em_uso_nao_e_tratado_como_corrupcao()
+    {
+        using var temp = new RamOptimizerTestDirectory();
+        var store = new RamJsonStateStore(temp.Path("estado.json"), new RamOptimizerTestClock());
+        store.Save(RamOptimizerState.CreateNew(DateTimeOffset.UtcNow));
+        string before = File.ReadAllText(store.FilePath);
+
+        RamStateLoadResult loaded;
+        // Outro processo (antivírus, sincronização) segurando o arquivo com acesso exclusivo.
+        using (var locked = new FileStream(store.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            loaded = store.Load();
+
+        Assert.Equal(RamStateLoadStatus.Unavailable, loaded.Status);
+        Assert.Null(loaded.State);
+        Assert.Contains(loaded.Messages, message => message.Contains("em uso", StringComparison.OrdinalIgnoreCase));
+        // Nada foi apagado, renomeado ou marcado como corrompido.
+        Assert.Equal(before, File.ReadAllText(store.FilePath));
+        Assert.False(File.Exists(store.BackupFilePath));
+
+        // Sem a trava, a gravação volta a funcionar normalmente.
+        store.Save(RamOptimizerState.CreateNew(DateTimeOffset.UtcNow));
+        Assert.Equal(RamStateLoadStatus.Loaded, store.Load().Status);
+    }
+
+    [Fact]
+    public void Gravacoes_concorrentes_mantem_o_arquivo_integro()
+    {
+        using var temp = new RamOptimizerTestDirectory();
+        var store = new RamJsonStateStore(temp.Path("estado.json"), new RamOptimizerTestClock());
+
+        Parallel.For(0, 16, i =>
+        {
+            var state = RamOptimizerState.CreateNew(DateTimeOffset.UtcNow);
+            state.SelectedProfile = i % 2 == 0 ? RamProfileKind.Essential4 : RamProfileKind.Balanced8;
+            store.Save(state);
+        });
+
+        var loaded = store.Load();
+
+        Assert.Equal(RamStateLoadStatus.Loaded, loaded.Status);
+        Assert.True(loaded.Usable);
+        Assert.Empty(Directory.GetFiles(temp.Path(""), "*.tmp"));
+    }
+
+    [Fact]
     public void Schema_desconhecido_e_recusado_antes_de_gravar()
     {
         using var temp = new RamOptimizerTestDirectory();

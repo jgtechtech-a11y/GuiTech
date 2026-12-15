@@ -82,7 +82,7 @@ public sealed class CleanTarget : INotifyPropertyChanged
 /// Resultado de uma limpeza. <paramref name="KeptBytes"/> é o tamanho do que sobrou porque estava
 /// em uso — serve para explicar ao usuário por que o total não zerou (e não prometer o impossível).
 /// </summary>
-public sealed record CleanReport(long FreedBytes, int Deleted, int Kept, long KeptBytes = 0);
+public sealed record CleanReport(long FreedBytes, int Deleted, int Kept, long KeptBytes = 0, int Denied = 0, long DeniedBytes = 0);
 
 /// <summary>
 /// Limpeza de cache do Windows: temporários, relatórios de erro, miniaturas, shaders da GPU,
@@ -170,8 +170,15 @@ public static class SystemCleaner
             new()
             {
                 Key = "do", Name = "Cache de entrega de atualizações",
-                Description = "Pedaços de atualizações baixados para outros PCs da rede",
-                Folders = new[] { Path.Combine(programData, "Microsoft", "Network", "Downloader") },
+                Description = "Cópias de atualizações compartilhadas com outros PCs da rede (Delivery Optimization)",
+                // Aponta para o cache do Delivery Optimization. A pasta "Network\Downloader" do
+                // ProgramData guarda a fila do BITS (qmgr.db): apagá-la cancelaria downloads
+                // pendentes do Windows Update/Store e de outros programas.
+                Folders = new[]
+                {
+                    Path.Combine(win, "ServiceProfiles", "NetworkService", "AppData", "Local",
+                                 "Microsoft", "Windows", "DeliveryOptimization", "Cache"),
+                },
                 NeedsAdmin = true, StopServices = new[] { "dosvc" },
             },
             new()
@@ -220,8 +227,8 @@ public static class SystemCleaner
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Limpar arquivos do sistema");
         var list = targets.ToList();
         long freed = 0;
-        int deleted = 0, kept = 0;
-        long keptBytes = 0;
+        int deleted = 0, kept = 0, denied = 0;
+        long keptBytes = 0, deniedBytes = 0;
 
         // Serviços que precisam parar para os arquivos ficarem livres (Windows Update e entrega).
         var stopped = new List<string>();
@@ -264,6 +271,7 @@ public static class SystemCleaner
                         freed += len;
                         deleted++;
                     }
+                    catch (UnauthorizedAccessException) { denied++; kept++; keptBytes += len; deniedBytes += len; } // sem permissão (admin ou somente leitura)
                     catch { kept++; keptBytes += len; } // arquivo em uso por algum programa: fica para a próxima
                 }
 
@@ -292,7 +300,7 @@ public static class SystemCleaner
             }
         }
 
-        return new CleanReport(freed, deleted, kept, keptBytes);
+        return new CleanReport(freed, deleted, kept, keptBytes, denied, deniedBytes);
     }
 
     private static bool Run(string file, string args)

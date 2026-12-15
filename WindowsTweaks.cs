@@ -47,19 +47,34 @@ public static class WindowsTweaks
             Read = () => ActiveScheme()?.Equals(HighPerformance, StringComparison.OrdinalIgnoreCase),
             Write = (on, s) =>
             {
-                if (!s.TweakBackup.ContainsKey("power")) s.TweakBackup["power"] = ActiveScheme();
+                if (!s.TweakBackup.ContainsKey("power"))
+                {
+                    // Sem saber qual era o plano original não dá para desfazer: em vez de
+                    // guardar null e depois cair no "Equilibrado", recusa a alteração.
+                    string? current = ActiveScheme();
+                    if (current == null)
+                        throw new InvalidOperationException("não foi possível ler o plano de energia atual");
+                    s.TweakBackup["power"] = current;
+                }
                 if (on)
                 {
                     // Alguns PCs vêm sem o plano listado: duplicar o modelo padrão o recria com o mesmo GUID.
                     if (!PowerCfg("/list").Contains(HighPerformance, StringComparison.OrdinalIgnoreCase))
                         PowerCfg($"-duplicatescheme {HighPerformance} {HighPerformance}");
-                    PowerCfg($"/setactive {HighPerformance}");
+                    ActivatePowerPlan(HighPerformance);
                 }
                 else if (s.TweakBackup["power"] is string prev && !prev.Equals(HighPerformance, StringComparison.OrdinalIgnoreCase))
-                    PowerCfg($"/setactive {prev}");
-                else PowerCfg("/setactive 381b4222-f694-41f0-9685-ff5bb260df2e"); // Equilibrado
+                    ActivatePowerPlan(prev);
             },
-            Restore = s => { if (s.TweakBackup.GetValueOrDefault("power") is string prev) PowerCfg($"/setactive {prev}"); },
+            Restore = s =>
+            {
+                // Só limpa o backup quando a volta ao plano original foi comprovada: se o
+                // powercfg falhar, a exceção preserva o GUID guardado para nova tentativa.
+                if (s.TweakBackup.GetValueOrDefault("power") is string prev &&
+                    !prev.Equals(HighPerformance, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(ActiveScheme(), prev, StringComparison.OrdinalIgnoreCase))
+                    ActivatePowerPlan(prev);
+            },
         },
         RegTweak("gamemode", "Modo de Jogo",
             "Dá prioridade ao jogo e evita que o Windows Update instale ou reinicie durante a partida.",
@@ -101,14 +116,16 @@ public static class WindowsTweaks
                     s.TweakBackup["windowed"] = Registry.CurrentUser.OpenSubKey(DxPath)?.GetValue("DirectXUserGlobalSettings") as string ?? "<ausente>";
                 var d = DxSettings();
                 d["SwapEffectUpgradeEnable"] = on ? "1" : "0";
-                using var k = Registry.CurrentUser.CreateSubKey(DxPath);
+                using var k = Registry.CurrentUser.CreateSubKey(DxPath)
+                              ?? throw new InvalidOperationException("sem acesso à chave do DirectX");
                 k.SetValue("DirectXUserGlobalSettings", string.Concat(d.Select(kv => $"{kv.Key}={kv.Value};")));
             },
             Restore = s =>
             {
                 GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar otimizações DirectX");
                 if (s.TweakBackup.GetValueOrDefault("windowed") is not string prev) return;
-                using var k = Registry.CurrentUser.CreateSubKey(DxPath);
+                using var k = Registry.CurrentUser.CreateSubKey(DxPath)
+                              ?? throw new InvalidOperationException("sem acesso à chave do DirectX");
                 if (prev == "<ausente>") k.DeleteValue("DirectXUserGlobalSettings", false);
                 else k.SetValue("DirectXUserGlobalSettings", prev);
             },
@@ -140,17 +157,26 @@ public static class WindowsTweaks
     {
         if (!PowerCfg("/list").Contains(HighPerformance, StringComparison.OrdinalIgnoreCase))
             PowerCfg($"-duplicatescheme {HighPerformance} {HighPerformance}");
-        PowerCfg($"/setactive {HighPerformance}");
+        ActivatePowerPlan(HighPerformance);
     }
 
     /// <summary>Plano de energia Equilibrado (o padrão do Windows, melhor para trabalhar e para bateria).</summary>
-    public static void UseBalanced() => PowerCfg("/setactive 381b4222-f694-41f0-9685-ff5bb260df2e");
+    public static void UseBalanced() => ActivatePowerPlan("381b4222-f694-41f0-9685-ff5bb260df2e");
 
     /// <summary>Desfaz tudo que foi alterado pelo app (valores guardados antes da primeira alteração).</summary>
     public static void RestoreAll(IEnumerable<Tweak> tweaks, AppSettings s)
     {
+        // Só descarta o backup do que voltou de fato ao original. Se uma restauração falhar
+        // (por exemplo sem administrador para uma chave HKLM), os valores originais continuam
+        // guardados e o usuário pode tentar de novo — antes eles eram perdidos para sempre.
+        var failed = new List<string>();
         foreach (var t in tweaks)
-            try { t.Restore(s); } catch { }
+        {
+            try { t.Restore(s); }
+            catch (Exception ex) { failed.Add($"{t.Title}: {ex.Message}"); }
+        }
+        if (failed.Count > 0)
+            throw new InvalidOperationException(string.Join(" · ", failed));
         s.TweakBackup.Clear();
         s.Save();
     }
@@ -183,7 +209,8 @@ public static class WindowsTweaks
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar ajustes do Windows");
         if (!s.TweakBackup.ContainsKey(backupKey))
             s.TweakBackup[backupKey] = ReadDword(hive, path, name)?.ToString() ?? "<ausente>";
-        using var k = hive.CreateSubKey(path);
+        using var k = hive.CreateSubKey(path)
+                      ?? throw new InvalidOperationException("sem acesso à chave do registro " + path);
         k.SetValue(name, value, RegistryValueKind.DWord);
     }
 
@@ -191,7 +218,8 @@ public static class WindowsTweaks
     {
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar ajustes do Windows");
         if (s.TweakBackup.GetValueOrDefault(backupKey) is not string prev) return;
-        using var k = hive.CreateSubKey(path);
+        using var k = hive.CreateSubKey(path)
+                      ?? throw new InvalidOperationException("sem acesso à chave do registro " + path);
         if (prev == "<ausente>") k.DeleteValue(name, false);
         else k.SetValue(name, int.Parse(prev), RegistryValueKind.DWord);
     }
@@ -214,7 +242,8 @@ public static class WindowsTweaks
     private static void ApplyMouse(string[] v)
     {
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar configurações do mouse");
-        using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Mouse"))
+        using (var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Mouse")
+                        ?? throw new InvalidOperationException("sem acesso à chave do mouse"))
         {
             k.SetValue("MouseSpeed", v[0]);
             k.SetValue("MouseThreshold1", v[1]);
@@ -233,19 +262,64 @@ public static class WindowsTweaks
         return m.Success ? m.Value.ToLowerInvariant() : null;
     }
 
+    // Execução do powercfg isolada atrás de uma interface interna: os testes trocam por um fake
+    // (sucesso/falha/timeout) sem mexer no plano de energia real da máquina.
+    internal interface IPowerCfgRunner
+    {
+        (int ExitCode, string Output, bool TimedOut) Run(string args);
+    }
+
+    private sealed class SystemPowerCfgRunner : IPowerCfgRunner
+    {
+        public (int ExitCode, string Output, bool TimedOut) Run(string args)
+        {
+            var psi = new ProcessStartInfo("powercfg.exe", args)
+            {
+                RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
+            };
+            using var p = Process.Start(psi)!;
+            // Leitura assíncrona: ReadToEnd bloqueante antes do WaitForExit tornaria o timeout
+            // inalcançável para um powercfg travado com o stdout aberto (janela congelaria).
+            var outputTask = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(5000))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { }
+                try { outputTask.Wait(1000); } catch { }
+                return (-1, outputTask.IsCompletedSuccessfully ? outputTask.Result : "", true);
+            }
+            return (p.ExitCode, outputTask.GetAwaiter().GetResult(), false);
+        }
+    }
+
+    internal static IPowerCfgRunner PowerCfgRunnerImpl = new SystemPowerCfgRunner();
+
+    private static bool IsReadOnlyPowerCfg(string args) =>
+        args.StartsWith("/list", StringComparison.OrdinalIgnoreCase) ||
+        args.StartsWith("/getactivescheme", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Saída do powercfg. Leituras toleram falha (devolvem o que houver); comandos que
+    /// alteram o plano lançam em qualquer falha — sucesso falso aqui apagaria o backup do plano
+    /// original no "Restaurar originais".</summary>
     private static string PowerCfg(string args)
     {
-        if (!args.StartsWith("/list", StringComparison.OrdinalIgnoreCase) &&
-            !args.StartsWith("/getactivescheme", StringComparison.OrdinalIgnoreCase))
+        if (!IsReadOnlyPowerCfg(args))
             GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar o plano de energia");
-        var psi = new ProcessStartInfo("powercfg.exe", args)
-        {
-            RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
-        };
-        using var p = Process.Start(psi)!;
-        string output = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(5000);
+        var (exitCode, output, timedOut) = PowerCfgRunnerImpl.Run(args);
+        if (!IsReadOnlyPowerCfg(args) && (timedOut || exitCode != 0))
+            throw new InvalidOperationException(
+                $"powercfg {args} falhou ({(timedOut ? "tempo esgotado" : "código " + exitCode)}): {output.Trim()}");
         return output;
+    }
+
+    /// <summary>Ativa um plano e comprova lendo de volta. Sem essa confirmação, uma falha seria
+    /// tratada como restauração concluída e o GUID original seria descartado.</summary>
+    private static void ActivatePowerPlan(string guid)
+    {
+        PowerCfg($"/setactive {guid}");
+        string? active = ActiveScheme();
+        if (!string.Equals(active, guid, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"o plano de energia não foi ativado (esperado {guid}, ativo {(active ?? "<ilegível>")})");
     }
 
     [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint param, int[] data, uint winIni);

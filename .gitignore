@@ -13,6 +13,9 @@ ResetExplode-dist/
 *.user
 *.suo
 
+# Artefatos do compilador XAML (WPF) que podem sobrar no repositório quando um build falha
+*_wpftmp.csproj
+
 # Local
 *.log
 

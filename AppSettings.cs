@@ -191,14 +191,33 @@ public sealed class AppSettings
             if (File.Exists(FilePath))
                 return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
         }
-        catch { }
+        catch
+        {
+            // Arquivo inválido não é apagado: guarda uma cópia para recuperação manual antes
+            // de seguir com os padrões (perderia perfis, backups de ajustes e o histórico).
+            try { File.Copy(FilePath, FilePath + ".corrompido", overwrite: true); } catch { }
+        }
         return new AppSettings();
     }
+
+    // Escritas podem vir da thread de UI e de uma tarefa de manutenção ao mesmo tempo
+    // (CORRIGIR PC roda em Task.Run e salva o mesmo arquivo).
+    private static readonly object SaveGate = new();
 
     public void Save()
     {
         GuiTechTestIsolation.EnsureWritablePath(FilePath);
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+
+        // Grava em um temporário no mesmo volume e troca de uma vez: uma falha no meio da
+        // escrita (disco cheio, antivírus, queda de energia) não deixa o settings.json
+        // truncado. Ele guarda os backups que permitem desfazer ajustes do Windows.
+        string temporary = FilePath + ".tmp";
+        lock (SaveGate)
+        {
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, FilePath, overwrite: true);
+        }
     }
 }

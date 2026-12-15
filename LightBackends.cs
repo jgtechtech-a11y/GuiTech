@@ -70,9 +70,16 @@ public sealed class CorsairBackend : ILightBackend
 public sealed class OpenRgbBackend : ILightBackend
 {
     private TcpClient? _tcp;
-    private NetworkStream? _ns;
+    private volatile NetworkStream? _ns;
     private int _proto = 3;
     private readonly Dictionary<string, (int Index, int ActiveMode, byte[]? ModeBytes)> _info = new();
+
+    // Toda escrita do protocolo passa por um único cadeado: cabeçalho + payload + flush são um
+    // frame atômico. Sem isso, a thread de fundo (Send enfileirado) intercalaria bytes com
+    // Acquire/Release na UI e com o handshake do Connect, dessincronizando o protocolo.
+    private readonly object _writeGate = new();
+    private volatile int _generation;
+    private volatile bool _broken;
 
     public string Name => "OpenRGB";
     public int MinIntervalMs => 25;
@@ -81,16 +88,24 @@ public sealed class OpenRgbBackend : ILightBackend
     private const uint ReqControllerCount = 0, ReqControllerData = 1, ReqProtocolVersion = 40, SetClientName = 50,
                        UpdateMode = 1101, UpdateLeds = 1050, SetCustomMode = 1100;
 
-    private void Write(uint dev, uint type, byte[] payload)
+    private void Write(uint dev, uint type, byte[] payload, int? generation = null)
     {
         var h = new byte[16];
         "ORGB"u8.CopyTo(h);
         BitConverter.TryWriteBytes(h.AsSpan(4), dev);
         BitConverter.TryWriteBytes(h.AsSpan(8), type);
         BitConverter.TryWriteBytes(h.AsSpan(12), (uint)payload.Length);
-        _ns!.Write(h, 0, 16);
-        if (payload.Length > 0) _ns.Write(payload, 0, payload.Length);
-        _ns.Flush();
+        lock (_writeGate)
+        {
+            // A thread de fundo valida a geração já com o cadeado de escrita e o stream capturado:
+            // uma reconexão entre o dequeue e a escrita não deixa frame velho vazar para a nova.
+            if (generation != null && generation.Value != _generation)
+                throw new IOException("conexão substituída durante o envio");
+            var ns = _ns ?? throw new IOException("OpenRGB não conectado");
+            ns.Write(h, 0, 16);
+            if (payload.Length > 0) ns.Write(payload, 0, payload.Length);
+            ns.Flush();
+        }
     }
 
     private byte[] ReadExact(int n)
@@ -209,6 +224,16 @@ public sealed class OpenRgbBackend : ILightBackend
                     LedX = x,
                 });
             }
+            // Conexão nova: invalida qualquer thread escritora da conexão anterior e limpa o
+            // estado de erro — a partir daqui só a geração atual escreve.
+            lock (_sendGate)
+            {
+                _generation++;
+                _broken = false;
+                _stopping = false;
+                _sender = null;
+                _pending.Clear();
+            }
             return (list, $"conectado (protocolo {_proto}) · {list.Count} dispositivo(s) com LEDs de {count}.");
         }
         catch (Exception ex)
@@ -229,17 +254,75 @@ public sealed class OpenRgbBackend : ILightBackend
 
     public int Send(LightDevice d, ReadOnlySpan<(byte R, byte G, byte B)> colors)
     {
-        try
+        if (_ns == null || _broken || colors.Length == 0) return 1;
+        if (!_info.TryGetValue(d.Id, out var info)) return 1;
+        int n = Math.Min(colors.Length, d.LedCount);
+        var p = new byte[6 + 4 * n];
+        BitConverter.TryWriteBytes(p.AsSpan(0), (uint)p.Length);
+        BitConverter.TryWriteBytes(p.AsSpan(4), (ushort)n);
+        for (int i = 0; i < n; i++) { p[6 + i * 4] = colors[i].R; p[7 + i * 4] = colors[i].G; p[8 + i * 4] = colors[i].B; }
+
+        // A gravação no socket é bloqueante (timeout de 3 s) e o Send é chamado pelo timer da
+        // interface a 30–40 fps: se o OpenRGB travasse, a janela inteira congelava. Agora o
+        // frame só entra numa fila e uma thread própria conversa com o servidor.
+        EnsureSender();
+        lock (_sendGate)
         {
-            int n = Math.Min(colors.Length, d.LedCount);
-            var p = new byte[6 + 4 * n];
-            BitConverter.TryWriteBytes(p.AsSpan(0), (uint)p.Length);
-            BitConverter.TryWriteBytes(p.AsSpan(4), (ushort)n);
-            for (int i = 0; i < n; i++) { p[6 + i * 4] = colors[i].R; p[7 + i * 4] = colors[i].G; p[8 + i * 4] = colors[i].B; }
-            Write((uint)_info[d.Id].Index, UpdateLeds, p);
-            return 0;
+            while (_pending.Count >= 8) _pending.Dequeue(); // servidor lento: descarta os antigos
+            _pending.Enqueue(((uint)info.Index, p));
+            Monitor.Pulse(_sendGate);
         }
-        catch { return 1; }
+        return 0;
+    }
+
+    private readonly object _sendGate = new();
+    private readonly Queue<(uint Index, byte[] Payload)> _pending = new();
+    private Thread? _sender;
+    private bool _stopping;
+
+    private void EnsureSender()
+    {
+        if (_sender != null) return;
+        lock (_sendGate)
+        {
+            if (_sender != null) return;
+            _stopping = false;
+            int generation = _generation;
+            _sender = new Thread(() => SenderLoop(generation)) { IsBackground = true, Name = "GuiTech.OpenRGB" };
+            _sender.Start();
+        }
+    }
+
+    private void SenderLoop(int generation)
+    {
+        var self = Thread.CurrentThread;
+        while (true)
+        {
+            (uint Index, byte[] Payload) item;
+            lock (_sendGate)
+            {
+                while (_pending.Count == 0 && !_stopping && generation == _generation) Monitor.Wait(_sendGate, 500);
+                // Conexão trocada no meio: esta thread é da geração antiga e não escreve mais nada.
+                if (_stopping || generation != _generation) return;
+                item = _pending.Dequeue();
+            }
+            try { Write(item.Index, UpdateLeds, item.Payload, generation); }
+            catch
+            {
+                lock (_sendGate)
+                {
+                    // Só mexe no estado se ainda for a conexão atual — nunca apagar a referência
+                    // de uma thread nova criada por um reconnect.
+                    if (generation == _generation)
+                    {
+                        _pending.Clear();
+                        if (ReferenceEquals(_sender, self)) _sender = null;
+                        _broken = true;
+                    }
+                }
+                return;
+            }
+        }
     }
 
     /// <summary>Volta o dispositivo ao modo que estava ativo quando conectamos.</summary>
@@ -263,9 +346,22 @@ public sealed class OpenRgbBackend : ILightBackend
 
     public void Shutdown()
     {
+        Thread? sender;
+        lock (_sendGate)
+        {
+            _generation++; // invalida a thread escritora atual antes de qualquer coisa
+            _stopping = true;
+            _pending.Clear();
+            sender = _sender;
+            _sender = null;
+            Monitor.PulseAll(_sendGate);
+        }
+        // Dispor o stream destrava um Write em andamento; só então aguardamos a thread sair
+        // para nenhuma escrita escapar depois do retorno.
         try { _ns?.Dispose(); } catch { }
         try { _tcp?.Dispose(); } catch { }
         _ns = null; _tcp = null;
+        try { sender?.Join(2000); } catch { }
     }
 }
 

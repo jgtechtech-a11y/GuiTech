@@ -31,6 +31,10 @@ public partial class MainWindow : Window
     private TimeSpan _stressDuration;
     private double _tempLimit = 90;
     private float _stressMaxTemp;
+    // Sensor que some no meio do teste: depois de 5 leituras ausentes seguidas o stress para,
+    // em vez de seguir sem corte térmico (antes, null era tratado como "temperatura ok").
+    private MissingTemperatureWatchdog _cpuThermalWatchdog = new(5);
+    private bool _stressStopping;
 
     // Jogos
     private readonly AppSettings _settings = AppSettings.Load();
@@ -114,7 +118,13 @@ public partial class MainWindow : Window
         {
             // Durante a cena de GPU as leituras de sensores (NVML/driver) ficam pausadas: cada consulta trava o driver
             // por um instante e aparecia como engasgo no 1% low do benchmark.
-            if (_gpuBenchActive) return;
+            if (_gpuBenchActive)
+            {
+                // A vigilância do stress test não pode parar junto: se ele estiver rodando ao
+                // mesmo tempo, continua valendo o corte por temperatura, duração e erros de RAM.
+                if (TestRunning) UpdateStressPanel();
+                return;
+            }
             _monitor.Refresh();
             if (_monitor.IsOpen) StatusText.Text = $"{_monitor.Rows.Count} sensores · atualizado {DateTime.Now:HH:mm:ss}";
             UpdateStressPanel();
@@ -339,10 +349,18 @@ public partial class MainWindow : Window
         DrivesSummary.Text = $"{_drives.Count} unidades · {DriveCard.Fmt(free)} livres de {DriveCard.Fmt(total)}";
     }
 
+    private ToastWindow NewToast()
+    {
+        var toast = new ToastWindow();
+        toast.Closed += (_, _) => { if (_toast == toast) _toast = null; };
+        return toast;
+    }
+
     private void Toast(string title, string text, string icon, bool log = true)
     {
         if (log) AddEvent(icon, title, text.Split('\n')[0], "");
-        _toast ??= new ToastWindow();
+        // Janela fechada não pode ser reusada (Show lançaria exceção): descarta a referência.
+        _toast ??= NewToast();
         _toast.Notify(title, text, icon);
     }
 
@@ -718,7 +736,7 @@ public partial class MainWindow : Window
     private async void BtnBench_Click(object sender, RoutedEventArgs e)
     {
         if (BenchRunning) { _benchCts!.Cancel(); return; }
-        if (TestRunning || _gameBenchRunning) { BenchHint.Text = "Pare o outro teste antes de rodar o benchmark."; return; }
+        if (TestRunning || AnyBenchRunning) { BenchHint.Text = "Pare o outro teste antes de rodar o benchmark."; return; }
 
         string mode = CheckedTag(BenchModePanel) ?? "both";
         bool sustained = CheckedTag(BenchDurationPanel) == "10";
@@ -1071,9 +1089,20 @@ public partial class MainWindow : Window
                                 "Gui_Tech OTIMIZA", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (r != MessageBoxResult.Yes) return;
         bool restart = _tweaks.Any(t => t.NeedsRestart && _settings.TweakBackup.ContainsKey(t.Id));
-        WindowsTweaks.RestoreAll(_tweaks, _settings);
-        foreach (var t in _tweaks) { t.Refresh(); t.Status = "Restaurado."; }
-        if (restart) MessageBox.Show("Alguns ajustes só voltam ao original depois de reiniciar o PC.", "Gui_Tech OTIMIZA");
+        try
+        {
+            WindowsTweaks.RestoreAll(_tweaks, _settings);
+            foreach (var t in _tweaks) { t.Refresh(); t.Status = "Restaurado."; }
+            if (restart) MessageBox.Show("Alguns ajustes só voltam ao original depois de reiniciar o PC.", "Gui_Tech OTIMIZA");
+        }
+        catch (Exception ex)
+        {
+            // A restauração parcial mantém os backups: nada do que não voltou foi descartado.
+            foreach (var t in _tweaks) t.Refresh();
+            MessageBox.Show("Não foi possível voltar todos os ajustes: " + ex.Message +
+                            "\n\nOs valores originais continuam guardados. Abra o Gui_Tech como administrador e tente de novo.",
+                            "Gui_Tech OTIMIZA", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     // ---------------- Gui_Tech BENCH: benchmarks de jogo ----------------
@@ -1087,7 +1116,7 @@ public partial class MainWindow : Window
     private int[] _simPixels = Array.Empty<int>();
     private const int SimView = 440;
 
-    private bool AnyBenchRunning => BenchRunning || _gameBenchRunning;
+    private bool AnyBenchRunning => BenchRunning || _gameBenchRunning || _ocRunning;
 
     private void BenchTest_Checked(object sender, RoutedEventArgs e)
     {
@@ -1176,14 +1205,28 @@ public partial class MainWindow : Window
         if (overlayWasOn) ChkOverlay.IsChecked = false; // o overlay também consulta a GPU
 
         // Thread dedicada: a cena roda num loop próprio com prioridade alta.
-        var r = await Task.Factory.StartNew(bench.Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        timer.Stop();
-        _gpuBenchActive = false;
-        if (overlayWasOn) ChkOverlay.IsChecked = true;
-        GbGpuNow.Text = "—";
-        SetGameBenchRunning(BtnGpuBench, false);
-        GbProgress.ScaleX = 0;
-        GbFpsNow.Text = "—";
+        GpuGameResult? r;
+        try
+        {
+            r = await Task.Factory.StartNew(bench.Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            // Sem o finally a falha deixava _gpuBenchActive/_gameBenchRunning ligados: o app
+            // parava de atualizar sensores e todos os testes respondiam "termine o outro teste".
+            GbStatus.Text = "Falhou: " + ex.Message;
+            return;
+        }
+        finally
+        {
+            timer.Stop();
+            _gpuBenchActive = false;
+            if (overlayWasOn) ChkOverlay.IsChecked = true;
+            GbGpuNow.Text = "—";
+            SetGameBenchRunning(BtnGpuBench, false);
+            GbProgress.ScaleX = 0;
+            GbFpsNow.Text = "—";
+        }
 
         if (r == null)
         {
@@ -1345,11 +1388,24 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
+    private OverlayWindow NewOverlay()
+    {
+        var overlay = new OverlayWindow();
+        overlay.Closed += (_, _) =>
+        {
+            if (_overlay == overlay) _overlay = null;
+            _overlayTimer?.Stop();
+        };
+        return overlay;
+    }
+
     private void ChkOverlay_Changed(object sender, RoutedEventArgs e)
     {
         if (ChkOverlay.IsChecked == true)
         {
-            _overlay ??= new OverlayWindow();
+            // Fechada (ex.: no encerramento do programa) a janela não pode ser mostrada de
+            // novo: a referência é descartada e o temporizador, parado.
+            _overlay ??= NewOverlay();
             ApplyOverlayOptions();
             _overlay.Show();
             _overlayTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Normal,
@@ -1467,6 +1523,9 @@ public partial class MainWindow : Window
     private void StartStress()
     {
         StressHint.Text = "";
+        // Um benchmark/verificação de OC usa a mesma janela e o mesmo renderizador; rodar junto
+        // distorce a nota e, pior, desliga o vigia de temperatura durante a cena de GPU.
+        if (AnyBenchRunning) { StressHint.Text = "Pare o benchmark em andamento antes do teste de stress."; return; }
         bool cpu = ChkCpu.IsChecked == true, ram = ChkRam.IsChecked == true, gpu = ChkGpu.IsChecked == true;
         if (!cpu && !ram && !gpu) { StressHint.Text = "Ative CPU, RAM ou GPU."; return; }
 
@@ -1511,6 +1570,7 @@ public partial class MainWindow : Window
         _stressDuration = TimeSpan.FromMinutes(minutes);
         _stressStart = DateTime.Now;
         _stressMaxTemp = 0;
+        _cpuThermalWatchdog = new MissingTemperatureWatchdog(5);
         _gpuMaxTemp = 0;
         _tempHistory.Clear();
         _gpuTempHistory.Clear();
@@ -1542,31 +1602,45 @@ public partial class MainWindow : Window
             $"GPU {gpuDesc} · {(minutes > 0 ? $"{minutes:0.##} min" : "sem limite de tempo")}");
     }
 
-    private void StopStress(string reason)
+    private async void StopStress(string reason)
     {
-        if (TestRunning) AddEvent("", "Stress test", reason, reason.StartsWith("ABORTADO") ? "abortado" : "ok");
-        if (!TestRunning) return;
-        var errors = _stress.MemoryErrors;
-        var passes = _stress.MemoryPasses;
-        bool hadRam = _stress.MemoryAllocatedBytes > 0;
-        bool hadCpu = _stress.Running;
-        _stress.Stop();
-
-        string gpuSummary = "";
-        if (_gpuBurnOn)
+        // O encerramento pode levar segundos se um worker demorar a notar o cancelamento:
+        // ele roda fora da thread da janela e o tick seguinte não empilha outra tentativa.
+        if (_stressStopping || !TestRunning) return;
+        _stressStopping = true;
+        try
         {
-            _burn.Stop();
-            _gpuBurnOn = false;
-            // "Pontuação" no estilo FurMark: frames renderizados e FPS médio.
-            gpuSummary = $" · GPU: {_burn.Frames:N0} frames, média {_burn.AverageFps:0} FPS, temp. máx. {_gpuMaxTemp:0.#} °C";
-        }
-        SetStressControls(running: false);
+            bool hadCpu = _stress.Running;
+            _stress.Cancel(); // sinal imediato; a espera acontece em segundo plano
+            bool stopped = await Task.Run(() => _stress.Stop());
+            if (!stopped)
+            {
+                SetStatus("Parando…", alert: false);
+                Log("Encerramento em andamento: um worker ainda não respondeu ao cancelamento. Aguardando ele sair…");
+                return;
+            }
 
-        bool aborted = reason.StartsWith("ABORTADO");
-        SetStatus(aborted ? "Abortado" : "Parado", alert: aborted);
-        Log($"{reason} · duração {DateTime.Now - _stressStart:hh\\:mm\\:ss}" +
-            (hadCpu ? $" · CPU temp. máx. {_stressMaxTemp:0.#} °C" : "") +
-            (hadRam ? $" · RAM {passes} passes, {errors} erros" : "") + gpuSummary);
+            AddEvent("", "Stress test", reason, reason.StartsWith("ABORTADO") ? "abortado" : "ok");
+            var errors = _stress.MemoryErrors;
+            var passes = _stress.MemoryPasses;
+            bool hadRam = _stress.MemoryAllocatedBytes > 0;
+
+            string gpuSummary = "";
+            if (_gpuBurnOn)
+            {
+                _burn.Stop();
+                _gpuBurnOn = false;
+                gpuSummary = $" · GPU: {_burn.Frames:N0} frames, média {_burn.AverageFps:0} FPS, temp. máx. {_gpuMaxTemp:0.#} °C";
+            }
+            SetStressControls(running: false);
+
+            bool aborted = reason.StartsWith("ABORTADO");
+            SetStatus(aborted ? "Abortado" : "Parado", alert: aborted);
+            Log($"{reason} · duração {DateTime.Now - _stressStart:hh\\:mm\\:ss}" +
+                (hadCpu ? $" · CPU temp. máx. {_stressMaxTemp:0.#} °C" : "") +
+                (hadRam ? $" · RAM {passes} passes, {errors} erros" : "") + gpuSummary);
+        }
+        finally { _stressStopping = false; }
     }
 
     private void SetStressControls(bool running)
@@ -1655,7 +1729,10 @@ public partial class MainWindow : Window
                 ? $"{_stress.MemoryPasses} / {_stress.MemoryErrors}"
                 : "—";
 
-            if (_stress.Running && temp >= _tempLimit)
+            bool cpuTempLost = _stress.Running && _cpuThermalWatchdog.Register(temp);
+            if (cpuTempLost)
+                StopStress("ABORTADO: o sensor de temperatura da CPU parou de responder — sem ele não há corte térmico confiável");
+            else if (_stress.Running && temp >= _tempLimit)
                 StopStress($"ABORTADO: CPU a {temp:0.#} °C atingiu o limite de {_tempLimit:0} °C");
             else if (_gpuBurnOn && gTemp >= _gpuTempLimit)
                 StopStress($"ABORTADO: GPU a {gTemp:0.#} °C atingiu o limite de {_gpuTempLimit:0} °C");

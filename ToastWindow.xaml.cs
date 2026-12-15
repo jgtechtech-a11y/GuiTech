@@ -21,6 +21,9 @@ public partial class ToastWindow : Window
         };
         SizeChanged += (_, _) => Place();
         _hide.Tick += (_, _) => { _hide.Stop(); Fade(0, () => Hide()); };
+        // Sem isto o temporizador disparava depois do fechamento (ex.: fechar o programa
+        // logo após um aviso) e tentava esconder uma janela já fechada.
+        Closed += (_, _) => _hide.Stop();
     }
 
     /// <summary>Mostra (ou atualiza, se já visível) o aviso por 5 s. icon: glifo Segoe MDL2.</summary>

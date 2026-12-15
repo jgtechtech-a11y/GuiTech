@@ -69,9 +69,12 @@ public sealed class PcFixReport
 
     /// <summary>Parte do que foi liberado que veio de cache/temporários (para o antes → depois).</summary>
     public long CacheFreedBytes { get; set; }
-    /// <summary>Arquivos de cache que ficaram porque algum programa estava usando.</summary>
+    /// <summary>Arquivos de cache que ficaram porque algum programa estava usando (sem os negados).</summary>
     public int CacheKeptFiles { get; set; }
     public long CacheKeptBytes { get; set; }
+    /// <summary>Arquivos que não puderam ser apagados por falta de permissão (administrador ou somente leitura) — diferente de "em uso".</summary>
+    public int CacheDeniedFiles { get; set; }
+    public long CacheDeniedBytes { get; set; }
     /// <summary>RAM que voltou para o sistema (memória em espera/working set).</summary>
     public long MemoryFreedBytes { get; set; }
 
@@ -514,85 +517,139 @@ public static class PcCheck
     /// apontam para arquivos que não existem mais (com backup, restaurável em Inicialização).
     /// Não toca em documentos, na Lixeira nem em programas abertos.
     /// </summary>
-    public static PcFixReport Fix(AppSettings settings, Action<string, double>? progress = null)
+    public static PcFixReport Fix(AppSettings settings, Action<string, double>? progress = null, bool silent = false)
     {
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Corrigir o PC");
         var fix = new PcFixReport();
         void Step(double fraction, string text) => progress?.Invoke(text, fraction);
 
         // 1) Cache e temporários: os itens seguros da verificação + caches de atualização.
-        Step(0.05, "Limpando temporários e cache…");
+        Step(0.05, silent ? "Medindo temporários e cache…" : "Limpando temporários e cache…");
         try
         {
             var keys = new HashSet<string>(AutoSafe, StringComparer.OrdinalIgnoreCase) { "wu", "do" };
             var targets = SystemCleaner.Targets().Where(t => keys.Contains(t.Key)).ToList();
-            int total = Math.Max(1, targets.Count);
-            int done = 0;
-            // Sem Scan antes: o Clean já mede o que apaga (antes o Scan era jogado fora e o trabalho dobrava).
-            var cleaned = SystemCleaner.Clean(targets, text =>
-                Step(0.05 + 0.35 * Math.Min(1.0, ++done / (double)total), text));
-            fix.FreedBytes += cleaned.FreedBytes;
-            fix.CacheFreedBytes += cleaned.FreedBytes;
-            fix.CacheKeptFiles += cleaned.Kept;
-            fix.CacheKeptBytes += cleaned.KeptBytes;
-            if (cleaned.FreedBytes > 0)
-                fix.Done.Add($"{CleanTarget.Format(cleaned.FreedBytes)} de cache e temporários liberados");
+            if (silent)
+            {
+                // A revisão semanal roda sem ninguém olhando: só mede. Apagar arquivos sozinho
+                // é decisão do usuário, tomada na tela de manutenção.
+                SystemCleaner.Scan(targets, () => Step(0.4, "Medindo temporários e cache…"));
+                long size = targets.Sum(t => t.Bytes);
+                if (size > 0)
+                    fix.Skipped.Add($"{CleanTarget.Format(size)} de cache poderiam ser liberados " +
+                                    "(nada foi apagado automaticamente; use a página de manutenção)");
+                else
+                    fix.Skipped.Add("cache: nada apagável agora");
+            }
             else
-                fix.Skipped.Add("cache: não havia nada apagável agora");
-            if (cleaned.Kept > 0) fix.Skipped.Add($"{cleaned.Kept:N0} arquivo(s) em uso");
+            {
+                int total = Math.Max(1, targets.Count);
+                int done = 0;
+                // Sem Scan antes: o Clean já mede o que apaga (antes o Scan era jogado fora e o trabalho dobrava).
+                var cleaned = SystemCleaner.Clean(targets, text =>
+                    Step(0.05 + 0.35 * Math.Min(1.0, ++done / (double)total), text));
+                fix.FreedBytes += cleaned.FreedBytes;
+                fix.CacheFreedBytes += cleaned.FreedBytes;
+                // Denied NÃO é "em uso": são arquivos sem permissão para apagar (administrador
+                // ou somente leitura) e contam em campos próprios.
+                fix.CacheDeniedFiles += cleaned.Denied;
+                fix.CacheDeniedBytes += cleaned.DeniedBytes;
+                fix.CacheKeptFiles += cleaned.Kept - cleaned.Denied;
+                fix.CacheKeptBytes += cleaned.KeptBytes - cleaned.DeniedBytes;
+                if (cleaned.FreedBytes > 0)
+                    fix.Done.Add($"{CleanTarget.Format(cleaned.FreedBytes)} de cache e temporários liberados");
+                else
+                    fix.Skipped.Add("cache: não havia nada apagável agora");
+                if (cleaned.Kept - cleaned.Denied > 0)
+                    fix.Skipped.Add($"{cleaned.Kept - cleaned.Denied:N0} arquivo(s) em uso por programas abertos");
+                if (cleaned.Denied > 0)
+                    fix.Skipped.Add($"{cleaned.Denied:N0} arquivo(s) sem permissão para apagar " +
+                                    $"({CleanTarget.Format(cleaned.DeniedBytes)}) — exigem administrador ou são somente leitura");
+            }
         }
         catch (Exception ex) { fix.Skipped.Add("cache: " + ex.Message); }
 
         // 2) Memória em espera (só devolve o que o Windows já pode reaproveitar).
-        Step(0.45, "Devolvendo a memória em espera…");
+        Step(0.45, silent ? "Medindo a memória…" : "Devolvendo a memória em espera…");
         try
         {
             var (total, avail) = Optimizer.MemoryStatus();
             double used = total > 0 ? (double)(total - avail) / total : 0;
-            var cleaned = Optimizer.CleanMemory();
-            if (cleaned.FreedBytes > 0)
+            if (silent)
             {
-                fix.FreedBytes += cleaned.FreedBytes;
-                fix.MemoryFreedBytes += cleaned.FreedBytes;
-                fix.Done.Add($"{cleaned.FreedBytes / Mb:N0} MB de RAM devolvidos (estava em {used:P0})");
+                // Revisão sem ninguém olhando só mede: esvaziar working sets de todos os
+                // processos no meio de um jogo/trabalho é efeito colateral, não medição.
+                fix.Skipped.Add($"memória: {used:P0} em uso — nada foi devolvido automaticamente na revisão semanal");
             }
             else
             {
-                fix.Skipped.Add("memória: nada em espera para liberar");
+                var cleaned = Optimizer.CleanMemory();
+                if (cleaned.FreedBytes > 0)
+                {
+                    fix.FreedBytes += cleaned.FreedBytes;
+                    fix.MemoryFreedBytes += cleaned.FreedBytes;
+                    fix.Done.Add($"{cleaned.FreedBytes / Mb:N0} MB de RAM devolvidos (estava em {used:P0})");
+                }
+                else
+                {
+                    fix.Skipped.Add("memória: nada em espera para liberar");
+                }
+                // O Windows só limpa a lista em espera/cache de arquivos com privilégio de administrador.
+                if (!string.IsNullOrWhiteSpace(cleaned.StandbyError))
+                    fix.Skipped.Add("lista em espera: " + cleaned.StandbyError);
+                if (!string.IsNullOrWhiteSpace(cleaned.FileCacheError))
+                    fix.Skipped.Add("cache de arquivos: " + cleaned.FileCacheError);
             }
-            // O Windows só limpa a lista em espera/cache de arquivos com privilégio de administrador.
-            if (!string.IsNullOrWhiteSpace(cleaned.StandbyError))
-                fix.Skipped.Add("lista em espera: " + cleaned.StandbyError);
-            if (!string.IsNullOrWhiteSpace(cleaned.FileCacheError))
-                fix.Skipped.Add("cache de arquivos: " + cleaned.FileCacheError);
         }
         catch (Exception ex) { fix.Skipped.Add("memória: " + ex.Message); }
 
         // 3) Entradas de inicialização que apontam para arquivos inexistentes.
-        Step(0.72, "Removendo entradas quebradas da inicialização…");
+        Step(0.72, silent ? "Conferindo a inicialização…" : "Removendo entradas quebradas da inicialização…");
         try
         {
             var broken = StartupManager.List().Where(e => e.FileMissing).ToList();
-            int needAdmin = 0;
-            foreach (var entry in broken)
+            if (silent)
             {
-                if (entry.Machine && !SensorMonitor.IsElevated) { needAdmin++; continue; }
-                try
-                {
-                    var backup = StartupManager.Remove(entry);
-                    settings.StartupRemoved.Add(backup);
-                    fix.RemovedStartup++;
-                    // Salva a cada remoção: se algo falhar depois, o backup já está no disco.
-                    try { settings.Save(); }
-                    catch (Exception ex) { fix.Skipped.Add($"{entry.Name}: removido, mas o backup não pôde ser salvo ({ex.Message})"); }
-                }
-                catch (Exception ex) { fix.Skipped.Add($"{entry.Name}: {ex.Message}"); }
+                // Nunca remove sozinho: a revisão semanal roda sozinha e uma leitura errada
+                // (unidade removida, rede fora do ar) apagaria uma entrada válida.
+                if (broken.Count > 0)
+                    fix.Skipped.Add($"{broken.Count} entrada(s) da inicialização apontam para arquivo ausente " +
+                                    "(nada foi removido automaticamente; confira na página Inicialização)");
             }
-            if (fix.RemovedStartup > 0)
-                fix.Done.Add($"{fix.RemovedStartup} entrada(s) quebrada(s) de inicialização removidas " +
-                             "(dá para restaurar na página Inicialização)");
-            if (needAdmin > 0)
-                fix.Skipped.Add($"{needAdmin} entrada(s) de inicialização de todos os usuários precisam de administrador");
+            else
+            {
+                int needAdmin = 0;
+                foreach (var entry in broken)
+                {
+                    if (entry.Machine && !SensorMonitor.IsElevated) { needAdmin++; continue; }
+                    StartupBackup? added = null;
+                    try
+                    {
+                        StartupManager.Remove(entry, backup =>
+                        {
+                            added = backup;
+                            settings.StartupRemoved.Add(backup);
+                            // Salva a cada remoção: se algo falhar depois, o backup já está no disco.
+                            settings.Save();
+                        });
+                        fix.RemovedStartup++;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (added != null)
+                        {
+                            settings.StartupRemoved.Remove(added);
+                            try { settings.Save(); } catch { }
+                        }
+                        fix.Skipped.Add($"{entry.Name}: {ex.Message}");
+                    }
+                }
+                if (fix.RemovedStartup > 0)
+                    fix.Done.Add($"{fix.RemovedStartup} entrada(s) quebrada(s) de inicialização removidas " +
+                                 "(dá para restaurar na página Inicialização)");
+                if (needAdmin > 0)
+                    fix.Skipped.Add($"{needAdmin} entrada(s) de inicialização de todos os usuários precisam de administrador");
+            }
         }
         catch (Exception ex) { fix.Skipped.Add("inicialização: " + ex.Message); }
 
@@ -623,6 +680,9 @@ public static class PcCheck
             if (fix.CacheKeptFiles > 0)
                 text += $" {fix.CacheKeptFiles:N0} arquivo(s) ({CleanTarget.Format(fix.CacheKeptBytes)}) seguem em uso " +
                         "por programas abertos e saem quando eles fecharem.";
+            if (fix.CacheDeniedFiles > 0)
+                text += $" {fix.CacheDeniedFiles:N0} sem permissão para apagar " +
+                        $"({CleanTarget.Format(fix.CacheDeniedBytes)}) exigem administrador ou são somente leitura.";
             after.Items[cacheIndex] = new PcCheckItem
             {
                 Level = PcCheckLevel.Fixed,
@@ -633,7 +693,7 @@ public static class PcCheck
         }
         else if (cacheIndex >= 0 &&
                  after.Items[cacheIndex].Level == PcCheckLevel.Suggestion &&
-                 fix.CacheFreedBytes == 0 && fix.CacheKeptFiles > 0)
+                 fix.CacheFreedBytes == 0 && fix.CacheKeptFiles > 0 && fix.CacheDeniedFiles == 0)
         {
             // Nada era apagável: o que sobrou está preso por programas abertos. Não é "otimização
             // pendente" — é o estado normal enquanto esses programas rodam.
@@ -644,6 +704,21 @@ public static class PcCheck
                 Detail = $"{CleanTarget.Format(cacheNow)} em {fix.CacheKeptFiles:N0} arquivo(s) abertos por outros " +
                          "programas — o Windows libera sozinho quando eles fecharem. Nada seguro para apagar agora.",
                 Bytes = cacheNow,
+            };
+        }
+        else if (cacheIndex >= 0 && fix.CacheDeniedFiles > 0)
+        {
+            // Sem permissão não vira "OK": continua como está, com o motivo separado do "em uso".
+            var item = after.Items[cacheIndex];
+            after.Items[cacheIndex] = new PcCheckItem
+            {
+                Level = item.Level,
+                Title = item.Title,
+                Detail = item.Detail +
+                         $" {fix.CacheDeniedFiles:N0} arquivo(s) ({CleanTarget.Format(fix.CacheDeniedBytes)}) " +
+                         "seguem sem permissão para apagar — exigem administrador ou são somente leitura.",
+                Bytes = item.Bytes,
+                Ratio = item.Ratio,
             };
         }
 

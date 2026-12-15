@@ -265,11 +265,17 @@ public static class Optimizer
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Fechar programas");
         var closed = new List<string>();
         var notClosed = new List<string>();
-        int session = Process.GetCurrentProcess().SessionId;
+        using var self = Process.GetCurrentProcess();
+        int session = self.SessionId;
 
         foreach (var app in apps)
         {
             var targets = app.Targets.Where(t => t.SessionId == session).ToList();
+
+            // Nenhum alvo verificável (processo elevado/protegido, cujo caminho não pôde ser
+            // lido) significa que nada foi fechado. Antes `Remaining(vazio) == 0` fazia o app
+            // aparecer como fechado sem ter sido tocado.
+            if (targets.Count == 0) { notClosed.Add(app.Title); continue; }
 
             foreach (var t in targets)
             {
@@ -342,13 +348,19 @@ public static class Optimizer
 
         // Cache de arquivos do sistema ("Empty System Working Set" do RAMMap): devolve ao Windows
         // a memória usada como cache de arquivos. Exige SeIncreaseQuotaPrivilege (o app roda como admin).
+        // Cada chamada tem o erro capturado na hora e a restauração do tamanho padrão é sempre
+        // tentada — sucesso só é anunciado com shrink E restore comprovados.
         bool cacheCleared = false;
         string? cacheError = null;
         try
         {
             EnablePrivilege("SeIncreaseQuotaPrivilege");
-            if (SetSystemFileCacheSize(-1, -1, 0)) cacheCleared = true;
-            else cacheError = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+            var trim = RunFileCacheTrim(
+                (min, max) => SetSystemFileCacheSize((nint)min, (nint)max, 0),
+                Marshal.GetLastWin32Error,
+                code => new Win32Exception(code).Message);
+            cacheCleared = trim.Trimmed && trim.Restored;
+            cacheError = trim.Error;
         }
         catch (Exception ex) { cacheError = ex.Message; }
 
@@ -358,6 +370,55 @@ public static class Optimizer
             FileCacheCleared = cacheCleared,
             FileCacheError = cacheError,
         };
+    }
+
+    /// <summary>Resultado do trim do cache de arquivos: cada fase comprovada separadamente.
+    /// Só há limpeza de verdade quando <see cref="Trimmed"/> e <see cref="Restored"/> são ambos true.</summary>
+    internal readonly record struct FileCacheTrimResult(bool Trimmed, bool Restored, string? Error);
+
+    /// <summary>
+    /// Encolhe o cache de arquivos do sistema para 1 MiB e depois devolve o tamanho padrão
+    /// ((SIZE_T)-1 nos dois limites só restaura o padrão, sem descartar nada). O erro de cada
+    /// chamada é capturado imediatamente após ela (ler o código depois da segunda mascararia a
+    /// falha da primeira), e a restauração é tentada em todos os caminhos — inclusive quando o
+    /// shrink lança. Separado do P/Invoke para o comportamento ser testável sem tocar o sistema.
+    /// </summary>
+    internal static FileCacheTrimResult RunFileCacheTrim(
+        Func<long, long, bool> setSize,
+        Func<int> lastError,
+        Func<int, string> describeError)
+    {
+        var errors = new List<string>();
+
+        bool trimmed;
+        try
+        {
+            trimmed = setSize(1024 * 1024, 1024 * 1024);
+            if (!trimmed) errors.Add("reduzir o cache: " + describeError(lastError()));
+        }
+        catch (Exception ex)
+        {
+            trimmed = false;
+            errors.Add("reduzir o cache: " + ex.Message);
+        }
+
+        bool restored;
+        try
+        {
+            restored = setSize(-1, -1);
+            if (!restored) errors.Add("restaurar o tamanho do cache: " + describeError(lastError()));
+        }
+        catch (Exception ex)
+        {
+            restored = false;
+            errors.Add("restaurar o tamanho do cache: " + ex.Message);
+        }
+
+        string? error = errors.Count > 0 ? string.Join("; ", errors) : null;
+        if (!restored && trimmed)
+            error = (error == null ? "" : error + "; ") +
+                    "o cache continua limitado a 1 MiB até o Windows restaurar o padrão (reinicie se persistir)";
+        return new FileCacheTrimResult(trimmed, restored, error);
     }
 
     public static (long Total, long Available) MemoryStatus()

@@ -599,6 +599,9 @@ public partial class MainWindow
         int nCpuW = 0;
         int nGpuW = 0;
         string? fail = null;
+        // Sem opt-in aqui: sensor ausente desde o início (ou perdido no meio) interrompe a
+        // verificação em vez de aprovar um OC que nunca teve a temperatura medida.
+        var cpuThermalWatchdog = new MissingTemperatureWatchdog(5, abortBeforeFirstReading: true);
         StressTester stress = new StressTester();
         GpuBurn burn = new GpuBurn();
         try
@@ -705,6 +708,11 @@ public partial class MainWindow
                     }
                     OcProgress.ScaleX = sw.Elapsed / duration;
                     OcStatus.Text = $"Stress {((cpu && gpu) ? "CPU + RAM + GPU" : (cpu ? "CPU + RAM" : "GPU"))} · {sw.Elapsed:mm\\:ss} de {duration:mm\\:ss} · máx. CPU {((maxCpu > 0f) ? $"{maxCpu:0} °C" : "—")} · máx. GPU {((maxGpu > 0f) ? $"{maxGpu:0} °C" : "—")}";
+                    if (cpu && cpuThermalWatchdog.Register(cpuTemperature))
+                    {
+                        fail = "o sensor de temperatura da CPU parou de responder — sem ele não há como saber se o OC é seguro";
+                        break;
+                    }
                     if (cpu && cpuTemperature >= 95f)
                     {
                         fail = $"CPU chegou a {cpuTemperature:0} °C (limite de segurança 95 °C)";
@@ -739,6 +747,12 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+        }
+        catch (Exception ex)
+        {
+            // Sem este catch a página OC ficava travada em "Cancelar" para sempre: o reset de
+            // estado abaixo só acontecia no caminho normal.
+            fail = "Falha inesperada na verificação: " + ex.Message;
         }
         finally
         {

@@ -68,7 +68,7 @@ public static class StartupManager
                 {
                     Name = name, Command = cmd, Source = source, Machine = machine, Kind = kind,
                     Enabled = IsApproved(machine, kind, name),
-                    Detail = Describe(exe), FileMissing = exe != null && !File.Exists(exe),
+                    Detail = Describe(exe), FileMissing = IsMissing(exe),
                 });
             }
         }
@@ -91,11 +91,29 @@ public static class StartupManager
                     Name = Path.GetFileNameWithoutExtension(fn), Command = target ?? file, Source = source, Machine = machine,
                     Kind = "Folder", FilePath = file,
                     Enabled = IsApproved(machine, "StartupFolder", fn),
-                    Detail = Describe(exe), FileMissing = target != null && exe != null && !File.Exists(exe),
+                    Detail = Describe(exe), FileMissing = IsMissing(exe),
                 });
             }
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Diz se o executável realmente não existe mais. Unidade removida (pen drive, HD externo)
+    /// ou pasta de rede fora do ar não contam como "quebrado": o arquivo pode voltar. A limpeza
+    /// semanal apaga as entradas marcadas, então um falso positivo perderia o programa.
+    /// </summary>
+    internal static bool IsMissing(string? exe)
+    {
+        if (string.IsNullOrWhiteSpace(exe)) return false;
+        try
+        {
+            if (exe.StartsWith(@"\\", StringComparison.Ordinal)) return false; // UNC: não julgar
+            string? root = Path.GetPathRoot(exe);
+            if (!string.IsNullOrEmpty(root) && !Directory.Exists(root)) return false; // volume ausente
+            return !File.Exists(exe);
+        }
+        catch { return false; }
     }
 
     // ----- ativar / desativar (StartupApproved, como o Gerenciador de Tarefas) -----
@@ -127,25 +145,33 @@ public static class StartupManager
 
     // ----- remover / restaurar -----
 
-    public static StartupBackup Remove(StartupEntry e)
+    public static StartupBackup Remove(StartupEntry e, Action<StartupBackup>? persist = null)
     {
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Remover programas da inicialização");
         StartupBackup b;
         if (e.Kind == "Folder")
         {
             Directory.CreateDirectory(BackupFolder);
-            string copy = Path.Combine(BackupFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Path.GetFileName(e.FilePath!)}");
-            File.Move(e.FilePath!, copy);
+            // GUID no nome: duas remoções do mesmo atalho no mesmo segundo colidiam no destino.
+            string copy = Path.Combine(BackupFolder,
+                $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}-{Path.GetFileName(e.FilePath!)}");
             b = new StartupBackup { Kind = e.Kind, Machine = e.Machine, Name = e.Name, Backup = copy, Original = e.FilePath };
+
+            // O registro (com o caminho do backup) tem de estar salvo antes de o atalho sair do
+            // lugar: se o Save falhasse depois, o arquivo ficaria só na pasta de backup, sem
+            // nenhum registro apontando para ele.
+            persist?.Invoke(b);
+            File.Move(e.FilePath!, copy);
         }
         else
         {
+            b = new StartupBackup { Kind = e.Kind, Machine = e.Machine, Name = e.Name, Command = e.Command };
+            persist?.Invoke(b);
             using var key = RegistryKey.OpenBaseKey(e.Machine ? RegistryHive.LocalMachine : RegistryHive.CurrentUser,
                                                     e.Kind == "Run32" ? RegistryView.Registry32 : e.Machine ? RegistryView.Registry64 : RegistryView.Default)
                                        .OpenSubKey(RunPath, writable: true)
                             ?? throw new InvalidOperationException("Chave Run não encontrada.");
             key.DeleteValue(e.Name);
-            b = new StartupBackup { Kind = e.Kind, Machine = e.Machine, Name = e.Name, Command = e.Command };
         }
         try
         {
@@ -161,7 +187,12 @@ public static class StartupManager
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Restaurar programas da inicialização");
         if (b.Kind == "Folder")
         {
-            if (b.Backup == null || b.Original == null || !File.Exists(b.Backup)) return;
+            // Sem o atalho guardado não há o que devolver: avisa em vez de fingir sucesso
+            // (o chamador mantém o registro para o usuário tentar de novo).
+            if (b.Backup == null || b.Original == null)
+                throw new InvalidOperationException("registro de backup incompleto");
+            if (!File.Exists(b.Backup))
+                throw new InvalidOperationException($"o backup do atalho não existe mais ({b.Backup})");
             Directory.CreateDirectory(Path.GetDirectoryName(b.Original)!);
             File.Move(b.Backup, b.Original, overwrite: true);
             return;

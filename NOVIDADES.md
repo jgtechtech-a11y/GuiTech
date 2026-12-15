@@ -1,3 +1,28 @@
+## Novidades da v0.25.19.16 · Gui_Tech
+
+**RAM OPTIMIZER · botão APLICAR OTIMIZAÇÃO**
+- Novo botão principal na página do RAM Optimizer: analisa a inicialização com o perfil que você escolheu (4 GB Essencial, 8 GB Equilibrado ou 16 GB Desempenho — o recomendado nunca substitui a sua seleção) e mostra o escopo antes de aplicar.
+- Cada item é classificado: **A** (seguro e reversível na política do perfil), **B** (exige confirmação específica sua) ou **C** (nunca executado por este fluxo). Se não houver nada seguro para fazer, o programa diz isso em vez de inventar ação.
+- Cada alteração grava backup e diário **antes** da escrita, revalida o item na hora e pode ser restaurada depois. Falha, conflito externo e cancelamento são reportados item a item — nada de "sucesso" fingido.
+- Nenhum processo é encerrado, nenhum serviço essencial é tocado e o Windows nunca reinicia sozinho: se a reinicialização for necessária, o programa pergunta.
+
+**Correções de segurança e restauração**
+- Plano de energia: o "Restaurar originais" só descarta o plano anterior guardado quando a volta foi comprovada de verdade; falha do `powercfg` não apaga mais o backup.
+- Limpeza de memória: o resultado do cache de arquivos do sistema agora é conferido em cada etapa — se a restauração do tamanho falhar, o programa avisa em vez de dizer que limpou.
+- Revisão semanal: não apaga mais cache, não limpa memória e não remove nada sem você olhar — só verifica e relata. E desligar a revisão semanal agora mostra a verdade se o Windows recusar.
+- Arquivos "sem permissão para apagar" (precisam de administrador ou são somente leitura) não são mais descritos como "em uso".
+- Jogo adicionado à mão: se salvar falhar, o app desfaz a entrada e mostra o erro em vez de fechar sozinho.
+
+**Stress test e verificação de overclock mais seguros**
+- Se o sensor de temperatura parar de responder no meio do teste, o stress (e a verificação de OC) interrompe com o motivo explícito em vez de seguir aquecendo sem corte térmico.
+- Ao parar o stress, o programa só anuncia o fim quando todos os trabalhadores terminaram de verdade — e a espera não congela a janela.
+- Iluminação OpenRGB: os comandos não se misturam mais quando efeito é parado ou o servidor cai no meio.
+
+**Por dentro**
+- 469 testes automáticos passando (469/469) antes da publicação, incluindo cobertura nova para o fluxo do RAM Optimizer, cache de arquivos, plano de energia e encerramento do stress — tudo com fakes e pastas temporárias, sem tocar nas suas configurações.
+
+---
+
 ## Novidades da v0.25.19.4 · Gui_Tech
 
 **Botão Verificar atualização corrigido**

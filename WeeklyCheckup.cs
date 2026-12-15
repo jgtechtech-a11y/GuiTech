@@ -40,8 +40,10 @@ public static class WeeklyCheckup
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Alterar a revisão semanal agendada");
         if (!on)
         {
-            try { Schtasks("/Delete", "/TN", TaskName, "/F"); } catch { }
-            return true;
+            // Tem de devolver o resultado real: antes retornava true sempre, e a interface
+            // desligava a revisão na tela mesmo com a tarefa continuando agendada.
+            try { return Schtasks("/Delete", "/TN", TaskName, "/F") == 0; }
+            catch { return false; }
         }
 
         string? exe = Environment.ProcessPath
@@ -118,11 +120,13 @@ $@"<?xml version=""1.0"" encoding=""UTF-16""?>
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Executar a revisão que corrige o PC");
         var settings = AppSettings.Load();
         var before = PcCheck.Run((_, _) => { });
-        var fix = PcCheck.Fix(settings, (_, _) => { });
+        var fix = PcCheck.Fix(settings, (_, _) => { }, silent: true);
         var after = PcCheck.Run((_, _) => { });
 
-        settings.WeeklyReviewLast = DateTime.Now;
-        try { settings.Save(); } catch { }
+        // Recarrega do disco na hora de carimbar: a revisão roda por minutos (às vezes dentro
+        // do app aberto) e gravar o objeto carregado no início apagava por cima ajustes,
+        // backups de tweaks e entradas removidas salvas pela interface nesse intervalo.
+        try { PersistReviewStamp(() => AppSettings.Load(), s => s.Save()); } catch { }
 
         var sb = new StringBuilder();
         sb.AppendLine($"Gui_Tech · revisão automática de {DateTime.Now:dd/MM/yyyy HH:mm}");
@@ -147,10 +151,27 @@ $@"<?xml version=""1.0"" encoding=""UTF-16""?>
         }
         catch { } // sem lugar para gravar: a revisão ainda aconteceu
 
-        string freed = fix.FreedBytes > 0 ? $", ~{fix.FreedBytes / (1024.0 * 1024.0):0.#} MB liberados" : "";
-        return $"Liberei espaço{freed}. {after.Headline}";
+        var parts = new List<string>();
+        if (fix.CacheFreedBytes > 0) parts.Add($"~{fix.CacheFreedBytes / (1024.0 * 1024.0):0.#} MB de cache");
+        if (fix.MemoryFreedBytes > 0) parts.Add($"~{fix.MemoryFreedBytes / (1024.0 * 1024.0):0.#} MB de RAM");
+        return parts.Count > 0
+            ? $"Liberei {string.Join(" e ", parts)}. {after.Headline}"
+            : $"Nada foi liberado automaticamente. {after.Headline}";
+    }
+
+    /// <summary>Carimba a data da revisão sobre as configurações relidas do disco (nada do que a
+    /// interface salvou durante a revisão é perdido). Separado para teste com delegados.</summary>
+    internal static void PersistReviewStamp(Func<AppSettings> reload, Action<AppSettings> save)
+    {
+        var fresh = reload();
+        fresh.WeeklyReviewLast = DateTime.Now;
+        save(fresh);
     }
 
     /// <summary>Executa schtasks.exe sem janela (mesmo helper do AutoStart).</summary>
-    private static int Schtasks(params string[] args) => AutoStart.Schtasks(args);
+    private static int Schtasks(params string[] args)
+        => SchtasksOverrideForTests?.Invoke(args) ?? AutoStart.Schtasks(args);
+
+    /// <summary>Substituição do executor de schtasks apenas para testes (null em produção).</summary>
+    internal static Func<string[], int>? SchtasksOverrideForTests;
 }

@@ -5,6 +5,30 @@ using Microsoft.Win32;
 
 namespace GuiTech;
 
+/// <summary>Lista de jogos manuais com persistência transacional: se salvar falhar, a entrada
+/// é desfeita e o erro volta ao chamador — nunca sucesso fingido nem estado divergente.</summary>
+internal static class LauncherGameList
+{
+    public static (bool Added, string? Error) TryAddCustomGame(AppSettings settings, string exe, Action<AppSettings> save)
+    {
+        if (settings.CustomGames.Any(c => c.Exe != null && c.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase)))
+            return (false, null);
+
+        var entry = new CustomGame { Name = Path.GetFileNameWithoutExtension(exe), Exe = exe };
+        settings.CustomGames.Add(entry);
+        try
+        {
+            save(settings);
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            settings.CustomGames.Remove(entry);
+            return (false, ex.Message);
+        }
+    }
+}
+
 /// <summary>Aba Gui_Tech JOGOS: lista os jogos instalados, guarda um perfil por jogo e inicia aplicando o perfil.</summary>
 public partial class MainWindow
 {
@@ -89,11 +113,10 @@ public partial class MainWindow
     {
         var dlg = new OpenFileDialog { Filter = "Programas (*.exe)|*.exe", Title = "Escolha o .exe do jogo" };
         if (dlg.ShowDialog(this) != true) return;
-        if (!_settings.CustomGames.Any(c => c.Exe.Equals(dlg.FileName, StringComparison.OrdinalIgnoreCase)))
-        {
-            _settings.CustomGames.Add(new CustomGame { Name = Path.GetFileNameWithoutExtension(dlg.FileName), Exe = dlg.FileName });
-            _settings.Save();
-        }
+        // Save pode lançar (disco cheio, antivírus segurando o arquivo): sem este limite, a
+        // exceção em async void derrubava o app inteiro — e a entrada ficava só na memória.
+        var (_, error) = LauncherGameList.TryAddCustomGame(_settings, dlg.FileName, s => s.Save());
+        if (error != null) LStatus.Text = "Não foi possível salvar o jogo: " + error;
         await ScanGamesAsync();
         LGameList.SelectedItem = (LGameList.ItemsSource as IEnumerable<LibGame>)?.FirstOrDefault(g => g.Store == "Manual" && g.Id == dlg.FileName);
     }
@@ -343,6 +366,8 @@ public partial class MainWindow
             LStatus.Text = err ?? (opts.Length > 0 ? $"Opções gravadas na Steam: {opts}. Clique em JOGAR (a Steam abre sozinha)." : "Opções da Steam limpas para este jogo.");
             LSteamNow.Text = "Opções atuais na Steam: " + (SteamInfo.GetLaunchOptions(g.Id) is { Length: > 0 } cur ? cur : "(nenhuma)");
         }
+        // Evento async void sem catch derrubava o programa inteiro (ex.: arquivo da Steam travado).
+        catch (Exception ex) { LStatus.Text = "Não foi possível gravar as opções na Steam: " + ex.Message; }
         finally { BtnSteamApply.IsEnabled = true; }
     }
 
@@ -372,6 +397,8 @@ public partial class MainWindow
                 })),
                 _launchCts.Token);
         }
+        catch (OperationCanceledException) { LStatus.Text = "Acompanhamento cancelado."; }
+        catch (Exception ex) { LStatus.Text = "Não foi possível iniciar o jogo: " + ex.Message; }
         finally
         {
             _launchCts?.Dispose();

@@ -100,13 +100,36 @@ public static class UsbCleaner
         if (set == INVALID_HANDLE) throw new Win32Exception();
         try
         {
+            // 1) Coleta primeiro os alvos. Remover durante a enumeração encolhe o conjunto de
+            //    devinfos e fazia o índice pular metade dos dispositivos (reportados como se
+            //    tivessem sido removidos).
+            var targets = new List<SP_DEVINFO_DATA>();
             var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
             for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref data); i++)
             {
                 string id = InstanceId(set, ref data);
                 if (!wanted.Contains(id)) continue;
-                if (CM_Get_DevNode_Status(out _, out _, data.DevInst, 0) == 0) { failed.Add($"{id} (está conectado)"); continue; }
-                if (SetupDiCallClassInstaller(DIF_REMOVE, set, ref data)) removed++;
+
+                // Só age quando o Windows confirma que o dispositivo não existe mais. Qualquer
+                // outro resultado (inclusive erro de consulta) é tratado como "não sei" e o
+                // item fica para o usuário decidir de novo.
+                int status = CM_Get_DevNode_Status(out _, out _, data.DevInst, 0);
+                if (status != CR_NO_SUCH_DEVINST)
+                {
+                    failed.Add(status == CR_SUCCESS
+                        ? $"{id} (está conectado)"
+                        : $"{id} (não foi possível confirmar que está ausente)");
+                    continue;
+                }
+                targets.Add(data);
+            }
+
+            // 2) Remove um de cada vez, fora da enumeração.
+            foreach (var target in targets)
+            {
+                var item = target;
+                string id = InstanceId(set, ref item);
+                if (SetupDiCallClassInstaller(DIF_REMOVE, set, ref item)) removed++;
                 else failed.Add($"{id} ({new Win32Exception(Marshal.GetLastWin32Error()).Message})");
             }
         }
@@ -199,6 +222,7 @@ public static class UsbCleaner
     private const uint SPDRP_DEVICEDESC = 0x0, SPDRP_CLASS = 0x7, SPDRP_DRIVER = 0x9, SPDRP_FRIENDLYNAME = 0xC;
     private const uint DN_HAS_PROBLEM = 0x400;
     private const uint DIF_REMOVE = 0x5, DICS_FLAG_GLOBAL = 0x1, DIREG_DEV = 0x1, KEY_READ = 0x20019;
+    private const int CR_SUCCESS = 0x0, CR_NO_SUCH_DEVINST = 0x0D;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SP_DEVINFO_DATA { public uint cbSize; public Guid ClassGuid; public uint DevInst; public IntPtr Reserved; }

@@ -12,6 +12,12 @@ public static class ThemeManager
 {
     public static bool IsLight { get; private set; }
 
+    /// <summary>
+    /// Muda a cada aplicação da paleta. Desenhos feitos por código (que guardam pincéis em
+    /// campos) usam isso para saber que precisam ser refeitos quando o tema troca.
+    /// </summary>
+    public static int Version { get; private set; }
+
     // Neutros com leve tom de teal (em vez de roxo) + acento teal dessaturado (#4FB3A9).
     // No tema claro o acento escurece para manter contraste sobre branco.
     private static readonly (object Key, string Dark, string Light)[] Palette =
@@ -53,6 +59,7 @@ public static class ThemeManager
     public static void Apply(bool light, bool translucent = false)
     {
         IsLight = light;
+        Version++;
         var res = Application.Current.Resources;
         foreach (var (key, dark, lightHex) in Palette)
         {

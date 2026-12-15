@@ -24,6 +24,22 @@ public partial class MainWindow
 
     private const int DashMax = 900; // 15 min a 1 amostra/s
     private readonly List<DashSample> _dash = new();
+
+    // Elementos do gráfico criados uma vez e reaproveitados: recriar a árvore visual a cada
+    // segundo gerava alocação e layout contínuos (cliques com atraso, GC constante).
+    private bool _dashBuilt;
+    private int _dashThemeVersion = -1;
+    private readonly Line[] _dashGrid = new Line[3];
+    private readonly TextBlock[] _dashGridLabel = new TextBlock[3];
+    private readonly TextBlock[] _dashTimeLabel = new TextBlock[3];
+    private Polyline? _dashGpu;
+    private Polygon? _dashArea;
+    private Polyline? _dashCpu;
+    private Line? _dashMarker;
+    private Ellipse? _dashDot;
+    private Border? _dashBubble;
+    private TextBlock? _dashBubbleText;
+    private int _dashRingTick;
     private readonly List<DashEvent> _events = new();
     private List<DashCheck> _health = new();
     private DateTime _healthAt = DateTime.MinValue;
@@ -146,7 +162,9 @@ public partial class MainWindow
     {
         DrawDashChart();
         UpdateDashComponents();
-        UpdateDashRings();
+        // Remontar os anéis (elipses + arcos + texto) a cada segundo não muda a leitura: um
+        // redesenho a cada 3 amostras acompanha bem e evita layout/GC contínuos.
+        if (full || ++_dashRingTick >= 3) { _dashRingTick = 0; UpdateDashRings(); }
         if (full)
         {
             UpdateDashScores();
@@ -216,9 +234,70 @@ public partial class MainWindow
 
     // ---------------- gráfico de área ----------------
 
-    private void DrawDashChart()
+    private SolidColorBrush? _dashFg;
+    private Brush? _dashFaint;
+    private FontFamily? _dashMono;
+
+    private void BuildDashChart()
     {
         DashChart.Children.Clear();
+        _dashFg = (SolidColorBrush)FindResource("Fg");
+        _dashFaint = (Brush)FindResource("Faint");
+        _dashMono = (FontFamily)FindResource("Mono");
+
+        for (int k = 0; k < 3; k++)
+        {
+            _dashGrid[k] = new Line { Stroke = (Brush)FindResource("Line"), StrokeDashArray = new DoubleCollection { 5, 5 } };
+            _dashGridLabel[k] = new TextBlock { FontSize = 11, Foreground = _dashFaint, FontFamily = _dashMono };
+            _dashTimeLabel[k] = new TextBlock { FontSize = 11, Foreground = _dashFaint };
+            DashChart.Children.Add(_dashGrid[k]);
+            DashChart.Children.Add(_dashGridLabel[k]);
+        }
+        for (int k = 0; k < 3; k++) DashChart.Children.Add(_dashTimeLabel[k]);
+
+        _dashGpu = new Polyline
+        {
+            Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.5,
+            StrokeDashArray = new DoubleCollection { 3, 2 }, StrokeLineJoin = PenLineJoin.Round
+        };
+        var col = _dashFg.Color;
+        _dashArea = new Polygon
+        {
+            Fill = new LinearGradientBrush(Color.FromArgb(0x55, col.R, col.G, col.B), Color.FromArgb(0x00, col.R, col.G, col.B), 90)
+        };
+        _dashCpu = new Polyline { Stroke = _dashFg, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round };
+        _dashMarker = new Line { Stroke = _dashFaint, StrokeDashArray = new DoubleCollection { 3, 3 } };
+        _dashDot = new Ellipse { Width = 11, Height = 11, Stroke = _dashFg, StrokeThickness = 2, Fill = (Brush)FindResource("Card") };
+        _dashBubbleText = new TextBlock { FontFamily = _dashMono, FontWeight = FontWeights.SemiBold, Foreground = _dashFg };
+        _dashBubble = new Border
+        {
+            Background = (Brush)FindResource("Hover"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5),
+            Child = _dashBubbleText
+        };
+
+        DashChart.Children.Add(_dashGpu);
+        DashChart.Children.Add(_dashArea);
+        DashChart.Children.Add(_dashCpu);
+        DashChart.Children.Add(_dashMarker);
+        DashChart.Children.Add(_dashDot);
+        DashChart.Children.Add(_dashBubble);
+        _dashBuilt = true;
+        _dashThemeVersion = ThemeManager.Version;
+    }
+
+    private void SetDashSeriesVisible(bool visible)
+    {
+        var v = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (_dashGpu != null) _dashGpu.Visibility = v;
+        if (_dashArea != null) _dashArea.Visibility = v;
+        if (_dashCpu != null) _dashCpu.Visibility = v;
+        if (_dashMarker != null) _dashMarker.Visibility = v;
+        if (_dashDot != null) _dashDot.Visibility = v;
+        if (_dashBubble != null) _dashBubble.Visibility = v;
+    }
+
+    private void DrawDashChart()
+    {
         double w = DashChart.ActualWidth, h = DashChart.ActualHeight;
         if (w < 80 || h < 60) return;
 
@@ -253,69 +332,70 @@ public partial class MainWindow
         double X(int i) => left + plotW * i / Math.Max(1, range - 1) + plotW * (range - data.Count) / Math.Max(1, range - 1);
         double Y(double v) => top + plotH * (1 - (Math.Clamp(v, yMin, yMax) - yMin) / (yMax - yMin));
 
-        var fg = (SolidColorBrush)FindResource("Fg");
-        var faint = (Brush)FindResource("Faint");
-        var mono = (FontFamily)FindResource("Mono");
+        // Tema trocado: os pincéis guardados são os antigos, então o gráfico é refeito.
+        if (!_dashBuilt || _dashThemeVersion != ThemeManager.Version) BuildDashChart();
+        var fg = _dashFg!;
+        var faint = _dashFaint!;
+        var mono = _dashMono!;
 
         // Grade tracejada horizontal + rótulos (como na referência)
         for (int k = 0; k <= 2; k++)
         {
             double v = yMin + (yMax - yMin) * k / 2, y = Y(v);
-            DashChart.Children.Add(new Line { X1 = left, X2 = w, Y1 = y, Y2 = y, Stroke = (Brush)FindResource("Line"), StrokeDashArray = new DoubleCollection { 5, 5 } });
-            var lbl = new TextBlock { Text = $"{v:0}{unit.Trim()}", FontSize = 11, Foreground = faint, FontFamily = mono };
+            var grid = _dashGrid[k];
+            grid.X1 = left; grid.X2 = w; grid.Y1 = y; grid.Y2 = y;
+            var lbl = _dashGridLabel[k];
+            lbl.Text = $"{v:0}{unit.Trim()}";
             Canvas.SetLeft(lbl, 0); Canvas.SetTop(lbl, y - 8);
-            DashChart.Children.Add(lbl);
         }
         // Eixo de tempo
         string[] xs = { range >= 60 ? $"-{range / 60} min" : $"-{range} s", range >= 120 ? $"-{range / 120} min" : $"-{range / 2} s", "agora" };
         for (int k = 0; k < 3; k++)
         {
-            var t = new TextBlock { Text = xs[k], FontSize = 11, Foreground = faint };
+            var t = _dashTimeLabel[k];
+            t.Text = xs[k];
             t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Canvas.SetLeft(t, Math.Clamp(left + plotW * k / 2 - t.DesiredSize.Width / 2, left, w - t.DesiredSize.Width));
             Canvas.SetTop(t, h - 16);
-            DashChart.Children.Add(t);
         }
 
-        if (data.Count < 2) return;
-
-        // GPU: linha tracejada discreta
-        var gLine = new Polyline { Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 3, 2 }, StrokeLineJoin = PenLineJoin.Round };
+        var gLine = _dashGpu!;
+        gLine.Points.Clear();
         for (int i = 0; i < data.Count; i++) if (gpu(data[i]) is float g) gLine.Points.Add(new Point(X(i), Y(g)));
-        DashChart.Children.Add(gLine);
 
         // CPU: área com degradê monocromático + linha
         var pts = new List<Point>();
         for (int i = 0; i < data.Count; i++) if (cpu(data[i]) is float c) pts.Add(new Point(X(i), Y(c)));
-        if (pts.Count < 2) return;
-        var col = fg.Color;
-        var area = new Polygon
+        if (data.Count < 2 || pts.Count < 2)
         {
-            Fill = new LinearGradientBrush(Color.FromArgb(0x55, col.R, col.G, col.B), Color.FromArgb(0x00, col.R, col.G, col.B), 90)
-        };
+            SetDashSeriesVisible(false);
+            return;
+        }
+        SetDashSeriesVisible(true);
+
+        var area = _dashArea!;
+        area.Points.Clear();
         foreach (var p in pts) area.Points.Add(p);
         area.Points.Add(new Point(pts[^1].X, top + plotH));
         area.Points.Add(new Point(pts[0].X, top + plotH));
-        DashChart.Children.Add(area);
-        var line = new Polyline { Stroke = fg, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round };
+
+        var line = _dashCpu!;
+        line.Points.Clear();
         foreach (var p in pts) line.Points.Add(p);
-        DashChart.Children.Add(line);
 
         // Marcador do valor atual com balão (como o "76,000 B" da referência)
         var last = pts[^1];
-        DashChart.Children.Add(new Line { X1 = last.X, X2 = last.X, Y1 = top, Y2 = top + plotH, Stroke = faint, StrokeDashArray = new DoubleCollection { 3, 3 } });
-        var dot = new Ellipse { Width = 11, Height = 11, Stroke = fg, StrokeThickness = 2, Fill = (Brush)FindResource("Card") };
+        var marker = _dashMarker!;
+        marker.X1 = last.X; marker.X2 = last.X; marker.Y1 = top; marker.Y2 = top + plotH;
+
+        var dot = _dashDot!;
         Canvas.SetLeft(dot, last.X - 5.5); Canvas.SetTop(dot, last.Y - 5.5);
-        DashChart.Children.Add(dot);
-        var bubble = new Border
-        {
-            Background = (Brush)FindResource("Hover"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5),
-            Child = new TextBlock { Text = DashChartValue.Text, FontFamily = mono, FontWeight = FontWeights.SemiBold, Foreground = fg }
-        };
+
+        var bubble = _dashBubble!;
+        _dashBubbleText!.Text = DashChartValue.Text;
         bubble.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Canvas.SetLeft(bubble, Math.Max(left, last.X - bubble.DesiredSize.Width - 10));
         Canvas.SetTop(bubble, Math.Clamp(last.Y - bubble.DesiredSize.Height - 10, 0, h - bubble.DesiredSize.Height));
-        DashChart.Children.Add(bubble);
     }
 
     // ---------------- anéis concêntricos ----------------

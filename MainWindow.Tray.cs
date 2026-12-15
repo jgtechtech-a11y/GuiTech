@@ -27,7 +27,9 @@ public partial class MainWindow
         ShowInTaskbar = false;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Hide();
-        _timer.Stop(); // ocioso na bandeja: não fica lendo sensores sem a janela aberta
+        // Com um teste em andamento o timer não pode parar: é ele que corta o stress test por
+        // temperatura, duração e erros de memória. Só fica ocioso quando não há nada rodando.
+        if (!TestRunning && !AnyBenchRunning) _timer.Stop();
     }
 
     private void InitTray()

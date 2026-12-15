@@ -45,14 +45,29 @@ public class OptimizerTests
     }
 
     [Fact]
-    public void Sem_alvos_identificados_nada_e_encerrado()
+    public void Sem_alvos_identificados_nada_e_encerrado_nem_reportado_como_fechado()
     {
-        // Sem identidade validada o fechamento não pode sair procurando processos pelo nome.
+        // Sem identidade validada o fechamento não pode sair procurando processos pelo nome, e
+        // também não pode dizer que fechou um programa que nunca foi tocado.
         var app = new BackgroundApp { ProcessName = "nao-existe-guitech-teste", Title = "Fantasma" };
         var result = Optimizer.CloseApps(new[] { app });
 
-        Assert.Empty(result.NotClosed);
-        Assert.Contains("Fantasma", result.Closed);
+        Assert.Empty(result.Closed);
+        Assert.Contains("Fantasma", result.NotClosed);
+    }
+
+    [Fact]
+    public void Programa_de_outra_sessao_nao_conta_como_fechado()
+    {
+        using var p = Process.GetCurrentProcess();
+        var alvo = CurrentTarget(p) with { SessionId = p.SessionId + 1 };
+        var app = new BackgroundApp { ProcessName = p.ProcessName, Title = "Outra sessão", Targets = new[] { alvo } };
+
+        var result = Optimizer.CloseApps(new[] { app });
+
+        Assert.False(p.HasExited);
+        Assert.Empty(result.Closed);
+        Assert.Contains("Outra sessão", result.NotClosed);
     }
 
     [Fact]

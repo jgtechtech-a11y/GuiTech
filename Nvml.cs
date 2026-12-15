@@ -54,15 +54,27 @@ internal static class Nvml
     [DllImport(Dll)] private static extern int nvmlDeviceSetGpuLockedClocks(IntPtr device, uint minMhz, uint maxMhz);
     [DllImport(Dll)] private static extern int nvmlDeviceResetGpuLockedClocks(IntPtr device);
 
+    private static readonly object Gate = new();
     private static bool? _ok;
+    private static long _lastAttemptTick;
 
-    /// <summary>Inicializa uma única vez; false se não houver driver NVIDIA.</summary>
+    /// <summary>Inicializa a NVML; false se não houver driver NVIDIA.</summary>
     public static bool Available
     {
         get
         {
-            _ok ??= Call(() => nvmlInit());
-            return _ok.Value;
+            lock (Gate)
+            {
+                if (_ok == true) return true;
+                // Uma falha pode ser passageira: com o app iniciando junto com o Windows, o
+                // driver NVIDIA ainda não respondeu. Retenta no máximo a cada 30 s em vez de
+                // desligar VRAM/clocks/OC pelo resto da sessão.
+                long now = Environment.TickCount64;
+                if (_ok == false && now - _lastAttemptTick < 30_000) return false;
+                _lastAttemptTick = now;
+                _ok = Call(() => nvmlInit());
+                return _ok.Value;
+            }
         }
     }
 
@@ -72,6 +84,7 @@ internal static class Nvml
         try { return f() == 0; }
         catch (DllNotFoundException) { return false; }
         catch (EntryPointNotFoundException) { return false; }
+        catch (BadImageFormatException) { return false; } // nvml.dll de arquitetura errada no PATH
     }
 
     // ---- Escrita (Gui_Tech OC): exige administrador e só vale até reiniciar o PC ----
@@ -95,6 +108,7 @@ internal static class Nvml
         try { return f(); }
         catch (DllNotFoundException) { return 999; }
         catch (EntryPointNotFoundException) { return 3; }
+        catch (BadImageFormatException) { return 999; }
     }
 
     public static List<(IntPtr Handle, PciInfo Pci)> Devices()

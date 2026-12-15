@@ -43,28 +43,38 @@ public sealed class RamJsonStateStore : IRamStateStore
         {
             _blockSavesAfterCorruption = false;
             var messages = new List<string>();
+            bool transient = false;
             bool mainExists = File.Exists(_filePath);
             bool backupExists = File.Exists(_backupPath);
 
             if (mainExists)
             {
-                if (TryRead(_filePath, out var state, out string? error))
+                if (TryRead(_filePath, out var state, out string? error, out bool soft))
                     return new(RamStateLoadStatus.Loaded, state, messages);
-                messages.Add("Estado principal inválido: " + error);
+                transient |= soft;
+                messages.Add((soft ? "Estado principal ilegível agora: " : "Estado principal inválido: ") + error);
             }
 
             if (backupExists)
             {
-                if (TryRead(_backupPath, out var recovered, out string? backupError))
+                if (TryRead(_backupPath, out var recovered, out string? backupError, out bool backupSoft))
                 {
                     messages.Add("O estado foi recuperado da cópia de segurança; os arquivos existentes não foram alterados pela leitura.");
                     return new(RamStateLoadStatus.Recovered, recovered, messages);
                 }
-                messages.Add("Cópia de segurança inválida: " + backupError);
+                transient |= backupSoft;
+                messages.Add((backupSoft ? "Cópia de segurança ilegível agora: " : "Cópia de segurança inválida: ") + backupError);
             }
 
             if (mainExists || backupExists)
             {
+                if (transient)
+                {
+                    // Nada é apagado nem bloqueado no disco: o arquivo pode estar apenas em uso.
+                    messages.Add("Não foi possível ler o estado agora (arquivo em uso). Feche outros programas e abra a página de novo.");
+                    return new(RamStateLoadStatus.Unavailable, null, messages);
+                }
+
                 _blockSavesAfterCorruption = true;
                 messages.Add("Nenhum estado íntegro está disponível. Os arquivos foram preservados e novas gravações serão bloqueadas nesta instância.");
                 return new(RamStateLoadStatus.Corrupt, null, messages);
@@ -115,10 +125,11 @@ public sealed class RamJsonStateStore : IRamStateStore
         }
     }
 
-    private static bool TryRead(string path, out RamOptimizerState? state, out string? error)
+    private static bool TryRead(string path, out RamOptimizerState? state, out string? error, out bool transient)
     {
         state = null;
         error = null;
+        transient = false;
         try
         {
             var info = new FileInfo(path);
@@ -150,6 +161,22 @@ public sealed class RamJsonStateStore : IRamStateStore
 
             state = envelope.State;
             return true;
+        }
+        catch (IOException ex)
+        {
+            // Antivírus, OneDrive ou outro processo segurando o arquivo: é passageiro e não
+            // significa que o conteúdo esteja corrompido.
+            error = "arquivo em uso: " + ex.Message;
+            transient = true;
+            state = null;
+            return false;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            error = "acesso negado: " + ex.Message;
+            transient = true;
+            state = null;
+            return false;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

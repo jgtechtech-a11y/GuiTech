@@ -583,7 +583,7 @@ public sealed class RamOptimizerStartupService
         ValueName = source.ValueName,
     };
 
-    private static void AddHistory(RamOptimizerState state, RamOperationRecord operation)
+    internal static void AddHistory(RamOptimizerState state, RamOperationRecord operation)
     {
         state.History.RemoveAll(o => string.Equals(o.OperationId, operation.OperationId, StringComparison.OrdinalIgnoreCase));
         state.History.Add(operation);

@@ -8,7 +8,9 @@ public sealed class SensorMonitor : IDisposable
 {
     private readonly Computer _computer;
     private readonly Dictionary<string, SensorRow> _index = new();
+    private readonly object _gate = new();
     private volatile bool _open;
+    private bool _disposed;
 
     public ObservableCollection<SensorRow> Rows { get; } = new();
     public bool IsOpen => _open;
@@ -28,11 +30,25 @@ public sealed class SensorMonitor : IDisposable
     }
 
     /// <summary>Detecta o hardware (leva de 0,5 a alguns segundos) fora da thread da janela. Até terminar, Refresh não faz nada.</summary>
-    public Task OpenAsync() => Task.Run(() => { _computer.Open(); _open = true; });
+    public async Task OpenAsync()
+    {
+        if (_disposed) return;
+        await Task.Run(() =>
+        {
+            _computer.Open();
+            lock (_gate)
+            {
+                // Se o app foi fechado durante a detecção, fecha o que acabou de abrir: antes o
+                // driver de sensores ficava aberto até o processo terminar.
+                if (_disposed) { try { _computer.Close(); } catch { } return; }
+                _open = true;
+            }
+        });
+    }
 
     public void Refresh()
     {
-        if (!_open) return;
+        if (!_open || _disposed) return;
         foreach (var hw in _computer.Hardware)
             Walk(hw);
     }
@@ -72,7 +88,11 @@ public sealed class SensorMonitor : IDisposable
                                      && r.Type == SensorType.Temperature
                                      && r.RawValue is > 0).ToList();
             var main = temps.FirstOrDefault(r => r.Name.Contains("Package") || r.Name.Contains("Tctl") || r.Name.Contains("Tdie"));
-            return main?.RawValue ?? temps.Max(r => r.RawValue);
+            if (main is not null) return main.RawValue;
+            // Sem nenhuma leitura acima de zero (sem administrador, driver ausente, CPU não
+            // suportada) a lista fica vazia: Max() lançaria InvalidOperationException a cada
+            // segundo e o app abriria uma caixa de erro em loop. Nesse caso, "desconhecido".
+            return temps.Count > 0 ? temps.Max(r => r.RawValue) : null;
         }
     }
 
@@ -132,6 +152,12 @@ public sealed class SensorMonitor : IDisposable
 
     public void Dispose()
     {
-        if (_open) _computer.Close();
+        lock (_gate)
+        {
+            _disposed = true;
+            if (!_open) return;
+            _open = false;
+            try { _computer.Close(); } catch { }
+        }
     }
 }
