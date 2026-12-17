@@ -1,3 +1,10 @@
+## Novidades da v0.25.19.17 · Gui_Tech
+
+**Overlay de jogo com valores ao vivo**
+- Com a janela minimizada na bandeja, o overlay mostrava valores congelados de GPU/CPU (ex.: GPU 0% e 6 MHz durante o jogo). Agora os sensores são atualizados cerca de 1×/s enquanto o overlay está visível, então uso, clock, temperatura, VRAM e consumo acompanham a partida em tempo real.
+
+---
+
 ## Novidades da v0.25.19.16 · Gui_Tech
 
 **RAM OPTIMIZER · botão APLICAR OTIMIZAÇÃO**

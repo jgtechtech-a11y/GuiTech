@@ -52,6 +52,7 @@ public partial class MainWindow : Window
     private double _balanceRatio = 1;
     private OverlayWindow? _overlay;
     private DispatcherTimer? _overlayTimer;
+    private DateTime _overlaySensorsAt = DateTime.MinValue;
     private bool _overlayReady;
     private const int HotkeyId = 0x5245; // "RE"
 
@@ -1439,6 +1440,17 @@ public partial class MainWindow : Window
 
     private void UpdateOverlay()
     {
+        // O timer principal (1 s) para quando a janela vai para a bandeja — que é justamente
+        // como se joga com o overlay ligado. Sem isto, o overlay mostrava para sempre o último
+        // valor lido antes de minimizar (GPU 0%/idle durante o jogo). Aqui os sensores são
+        // atualizados no máximo 1x/s enquanto o overlay está visível; durante a cena de GPU
+        // bench as leituras continuam pausadas (não podem poluir o 1% low).
+        if (_overlay is { IsVisible: true } && !_gpuBenchActive &&
+            (DateTime.Now - _overlaySensorsAt).TotalSeconds >= 1)
+        {
+            _overlaySensorsAt = DateTime.Now;
+            _monitor.Refresh();
+        }
         var f = _frames.GetForegroundStats();
         if (_overlay != null && _overlay.IsVisible)
         {
