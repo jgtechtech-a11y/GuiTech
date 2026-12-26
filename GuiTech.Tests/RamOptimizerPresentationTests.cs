@@ -469,6 +469,65 @@ public sealed class RamOptimizerPresentationTests
         => plan.Items.Single(i => i.Item.DisplayName == name);
 
     [Fact]
+    public async Task Equilibrado_usa_consumo_medido_dos_processos_sem_injecao_manual()
+    {
+        // Regressão de produção: o inventário não preenchia WorkingSetBytes dos itens, então
+        // no Equilibrado tudo era B. Aqui o valor vem só do cruzamento com os processos fake.
+        var medido = ManageableItem("medido-por-processo", RamStartupSourceKind.CurrentUserRun);
+        var semProcesso = ManageableItem("sem-processo-rodando", RamStartupSourceKind.CurrentUserRun);
+        semProcesso.Command = @"C:\Apps\outro.exe";
+        var context = OptimizationContext(medido, semProcesso);
+        context.Processes.Handler = () => new[]
+        {
+            new RamProcessMemoryInfo { ProcessId = 11, ProcessName = "app", ExecutablePath = @"C:\Apps\app.exe", WorkingSetBytes = 250UL * 1024 * 1024 },
+        };
+        await context.Controller.EnterAsync(); // Balanced8; refresh de processos roda no Enter
+
+        var plan = context.Controller.PrepareOptimization();
+
+        Assert.Equal(RamOptimizationCategory.A, PlanItem(plan, "medido-por-processo").Category);
+        Assert.Equal(RamOptimizationCategory.B, PlanItem(plan, "sem-processo-rodando").Category);
+    }
+
+    [Fact]
+    public async Task Nada_aplicado_e_dito_explicitamente_quando_B_nao_e_confirmada()
+    {
+        var context = OptimizationContext(MeasuredItem("b", workingSetBytes: null));
+        await context.Controller.EnterAsync(); // Balanced8: filho único é B
+        context.Controller.SelectProfile(RamProfileKind.Performance16);
+
+        var result = await context.Controller.ExecuteOptimizationAsync(
+            context.Controller.PrepareOptimization(), includeCategoryB: false);
+
+        Assert.Empty(result.Applied);
+        Assert.Contains("Nada foi aplicado", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("categoria B", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Todos_os_itens_desativados_resultam_em_nada_aplicado_sem_dialogo_no_controller()
+    {
+        var disabled = ManageableItem("desativado", RamStartupSourceKind.CurrentUserRun);
+        disabled.Status = RamStartupItemStatus.AlreadyDisabled;
+        disabled.Eligible = false;
+        disabled.IneligibilityReason = "A entrada já está desativada.";
+        var active = ManageableItem("ativo", RamStartupSourceKind.CurrentUserRun);
+        var context = OptimizationContext(disabled, active);
+        await context.Controller.EnterAsync();
+        context.Controller.SelectProfile(RamProfileKind.Performance16);
+
+        var plan = context.Controller.PrepareOptimization();
+        var result = await context.Controller.ExecuteOptimizationAsync(plan, includeCategoryB: false);
+
+        Assert.Equal(1, plan.ExecutableCount); // só o "ativo" (B); o desativado é C
+        Assert.Equal(RamOptimizationCategory.C, PlanItem(plan, "desativado").Category);
+        Assert.Empty(result.Applied);
+        Assert.Contains(result.Skipped, s => s.DisplayName == "desativado" && s.Category == RamOptimizationCategory.C);
+        Assert.Contains("Nada foi aplicado", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, context.Registry.WriteAttempts);
+    }
+
+    [Fact]
     public async Task Essencial_classifica_gerenciaveis_como_A()
     {
         var context = OptimizationContext(MeasuredItem("leve"), MeasuredItem("sem-medicao", workingSetBytes: null));

@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace GuiTech;
 
 public sealed record RamStartupGroup(string Name, IReadOnlyList<RamStartupItem> Items);
@@ -167,6 +169,8 @@ public sealed class RamOptimizerPageController : IDisposable
             var processes = await Task.Run(() => _processes.ReadTop(50), token);
             if (!ShouldApply(generation)) return;
             Processes = SortProcesses(processes, ProcessSortDescending);
+            EnrichStartupWorkingSets();
+            StartupGroups = BuildGroups(_startupItems, SelectedProfile);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -190,6 +194,7 @@ public sealed class RamOptimizerPageController : IDisposable
             var items = await Task.Run(() => _startupInventory.List(), token);
             if (!ShouldApply(generation)) return;
             _startupItems = items;
+            EnrichStartupWorkingSets();
             StartupGroups = BuildGroups(items, SelectedProfile);
         }
         catch (OperationCanceledException) { }
@@ -451,11 +456,29 @@ public sealed class RamOptimizerPageController : IDisposable
             Report($"Aplicadas {applied.Count} de {total}…");
         }
 
-        string message = cancelled
-            ? $"Aplicação cancelada: {applied.Count} aplicada(s), {failed.Count} falha(s), {skipped.Count} ignorada(s)."
-            : total == 0
-                ? "Nenhuma otimização segura disponível no momento para este perfil."
+        // "Aplicado 0" nunca pode parecer sucesso silencioso: diz o motivo exato — B não
+        // confirmada, cancelamento ou nenhum item habilitado.
+        string message;
+        if (applied.Count == 0 && failed.Count == 0)
+        {
+            if (cancelled)
+                message = "Nada foi aplicado (aplicação cancelada).";
+            else if (total == 0)
+                message = "Nenhuma otimização segura disponível no momento para este perfil — " +
+                          "nenhum item executável está habilitado agora.";
+            else if (skipped.Any(s => s.Category == RamOptimizationCategory.B))
+                message = "Nada foi aplicado: os itens executáveis eram de categoria B e não foram confirmados.";
+            else
+                message = "Nada foi aplicado.";
+        }
+        else
+        {
+            message = cancelled
+                ? $"Aplicação cancelada: {applied.Count} aplicada(s), {failed.Count} falha(s), {skipped.Count} ignorada(s)."
                 : $"Otimização concluída: {applied.Count} aplicada(s), {failed.Count} falha(s), {skipped.Count} ignorada(s).";
+            if (applied.Count == 0)
+                message = "Nada foi aplicado. " + message;
+        }
         return new RamOptimizationResult(applied, failed, skipped, cancelled, Busy: false,
             RestartRequired: false, plan.MetricsBefore, null, message);
     }
@@ -561,6 +584,45 @@ public sealed class RamOptimizerPageController : IDisposable
     }
 
     private bool ShouldApply(int generation) => IsActive && !_disposed && generation == _generation;
+
+    /// <summary>
+    /// Cruza cada item de inicialização com os processos **desta amostra**: soma o working set
+    /// dos processos cujo executável casa com o comando da entrada (ou cujo nome casa com a
+    /// entrada). Sem isto, todo item nascia sem consumo e o perfil Equilibrado nunca tinha
+    /// categoria A em produção — só nos testes, onde o fake injetava o valor à mão.
+    /// </summary>
+    private void EnrichStartupWorkingSets()
+    {
+        if (_startupItems.Count == 0 || Processes.Count == 0) return;
+
+        var byPath = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in Processes)
+        {
+            if (p.WorkingSetBytes is not { } bytes || bytes == 0) continue;
+            if (!string.IsNullOrWhiteSpace(p.ExecutablePath))
+                byPath[p.ExecutablePath!] = byPath.GetValueOrDefault(p.ExecutablePath!) + bytes;
+            if (!string.IsNullOrWhiteSpace(p.ProcessName))
+                byName[p.ProcessName] = byName.GetValueOrDefault(p.ProcessName) + bytes;
+        }
+        if (byPath.Count == 0 && byName.Count == 0) return;
+
+        foreach (var item in _startupItems)
+        {
+            ulong? measured = null;
+            if (StartupManager.ExeFromCommand(item.Command) is { Length: > 0 } exe &&
+                byPath.TryGetValue(exe, out ulong byExe))
+                measured = byExe;
+            else if (byName.TryGetValue(item.DisplayName, out ulong byProcName))
+                measured = byProcName;
+            else if (!string.IsNullOrWhiteSpace(item.DisplayName) &&
+                     Path.GetFileNameWithoutExtension(item.DisplayName) is { Length: > 0 } stem &&
+                     byName.TryGetValue(stem, out ulong byStem))
+                measured = byStem;
+
+            if (measured is > 0) item.WorkingSetBytes = measured;
+        }
+    }
 
     private static IReadOnlyList<RamProcessMemoryInfo> SortProcesses(
         IEnumerable<RamProcessMemoryInfo> processes, bool descending)

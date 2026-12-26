@@ -1,3 +1,14 @@
+## Novidades da v0.25.19.18 · Gui_Tech
+
+**RAM Optimizer · APLICAR OTIMIZAÇÃO funciona no perfil Equilibrado**
+- O consumo de memória dos programas de inicialização agora é medido de verdade, cruzando os processos em execução com o executável de cada entrada. Antes, no perfil Equilibrado, tudo caía em "exige confirmação" (ou nada era aplicado) — agora os itens em execução aparecem como categoria A, seguros e reversíveis.
+- Feedback honesto do botão: se nada for aplicado, a tela diz "Nada foi aplicado" com o motivo (categoria B não confirmada, cancelamento ou nenhum item habilitado). E se o estado estiver somente leitura, o botão desabilitado mostra o porquê na própria tela.
+
+**Por dentro**
+- 472 testes automáticos passando (472/472), incluindo o cruzamento real de consumo sem injeção manual nos testes.
+
+---
+
 ## Novidades da v0.25.19.17 · Gui_Tech
 
 **Overlay de jogo com valores ao vivo**

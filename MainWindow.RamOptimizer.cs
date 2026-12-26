@@ -117,7 +117,13 @@ public partial class MainWindow
                     scope + "\n\nOs itens de categoria B exigem confirmação específica.\n" +
                     "Sim: aplicar A e B · Não: aplicar só A (B ignorada) · Cancelar: não aplicar nada.",
                     "RAM OPTIMIZER · Confirmar categoria B", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-                if (answerB == MessageBoxResult.Cancel) return;
+                if (answerB == MessageBoxResult.Cancel)
+                {
+                    _ramNotice = "Nada foi aplicado (aplicação cancelada).";
+                    _ramNoticeDetail = scope;
+                    UpdateRamOptimizerPage();
+                    return;
+                }
                 includeB = answerB == MessageBoxResult.Yes;
             }
             else
@@ -126,7 +132,13 @@ public partial class MainWindow
                     scope + "\n\nAplicar as otimizações seguras listadas? Cada item terá backup e diário " +
                     "confirmados antes da escrita e poderá ser restaurado depois.",
                     "RAM OPTIMIZER · Confirmar aplicação", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (answer != MessageBoxResult.Yes) return;
+                if (answer != MessageBoxResult.Yes)
+                {
+                    _ramNotice = "Nada foi aplicado (aplicação cancelada).";
+                    _ramNoticeDetail = scope;
+                    UpdateRamOptimizerPage();
+                    return;
+                }
             }
             if (!_ramPageActive) return;
 
@@ -375,6 +387,13 @@ public partial class MainWindow
             : $"Selecionado: {page.SelectedStartupItem.DisplayName} · {page.SelectedStartupItem.Detail}";
         RamPreviewButton.IsEnabled = page.CanPreviewSelected;
         RamApplyButton.IsEnabled = !page.OperationBusy && !page.StateReadOnly;
+        if (page.StateReadOnly && _ramNotice == null)
+        {
+            // Botão desabilitado sem explicação parece "clicar e nada acontece": o motivo vai
+            // para a linha de status (sem aviso fixo, o texto padrão abaixo o sobrescreveria).
+            RamPageStatus.Text = "Aplicar otimização indisponível: o estado do RAM Optimizer está somente leitura " +
+                                 "(arquivo em uso ou corrompido). Feche outros programas, atualize as leituras e tente de novo.";
+        }
 
         RamChangesList.ItemsSource = page.State.Changes.Select(c => new RamChangeDisplay(c)).ToList();
         RamChangesEmpty.Text = page.State.Changes.Count == 0 ? "Nenhuma alteração aguardando restauração." : "";
