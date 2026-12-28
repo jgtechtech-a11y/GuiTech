@@ -1563,6 +1563,26 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
+
+                            <!-- Frame generation ANR FG (Apex Neural Rendering) -->
+                            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="FRAME GENERATION (ANR FG)" Style="{StaticResource Label}"/>
+                                    <TextBlock x:Name="LAnrStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,8"/>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button x:Name="BtnAnrInstall" Style="{StaticResource PrimaryButton}" Content="Instalar ANR FG" Padding="16,8" Margin="0,0,10,0" Click="BtnAnrInstall_Click"/>
+                                        <Button x:Name="BtnAnrRemove" Style="{StaticResource OutlineButton}" Content="Remover ANR FG" Padding="14,8" Margin="0,0,10,0" Click="BtnAnrRemove_Click"/>
+                                    </WrapPanel>
+                                    <CheckBox x:Name="LChkAnrAuto" Content="Instalar ANR FG automaticamente ao clicar em Jogar" Margin="0,0,0,8" Click="LProfile_Changed"/>
+                                    <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap">
+                                        O ANR FG troca o DLSS-G do jogo por frame generation da Apex Compute (pacote oficial V.B20, embutido
+                                        neste programa): copia o OptiScaler como dxgi.dll (ou winmm.dll em jogos Vulkan) e o nvngx_dlssg.dll
+                                        para a pasta do jogo. Funciona com RTX 20/GTX 16 ou mais nova, Radeon RX 5000+ e Arc A/B; o jogo precisa
+                                        estar fechado e o efeito vale ao abrir de novo. Os arquivos originais ficam em OptiScaler\nr_fg_backup
+                                        e o Remover restaura tudo. Não use em jogos online com anticheat (EasyAntiCheat, BattlEye): risco de banimento.
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>

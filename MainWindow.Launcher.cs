@@ -149,6 +149,7 @@ public partial class MainWindow
         LChkPlan.IsChecked = p.HighPerfPlan;
         LChkGpu.IsChecked = p.GpuHigh;
         LChkFso.IsChecked = p.DisableFso;
+        LChkAnrAuto.IsChecked = p.AnrAutoInstall;
         SetChip(LModePanel, p.WinMode);
         SetChip(LResPanel, p.Res);
         SetChip(LHzPanel, p.Hz.ToString());
@@ -166,6 +167,7 @@ public partial class MainWindow
         LStatus.Text = "";
         _lLoading = false;
         UpdateLauncherPreview();
+        RefreshAnrUi(g, p);
         await ShowExeAsync(g, p);
     }
 
@@ -201,6 +203,7 @@ public partial class MainWindow
         _lp.Hz = int.TryParse(CheckedTag(LHzPanel), out int hz) ? hz : 0;
         _lp.Style = CheckedTag(LStylePanel) ?? "source";
         _lp.Extra = LExtra.Text.Trim();
+        _lp.AnrAutoInstall = LChkAnrAuto.IsChecked == true;
         try { _settings.Save(); } catch { }
         UpdateLauncherPreview();
     }

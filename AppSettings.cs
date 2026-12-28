@@ -40,6 +40,8 @@ public sealed class GameProfile
     public string Style { get; set; } = "source";      // source | unity | unreal
     public string Extra { get; set; } = "";
     public List<HelperProgram> Helpers { get; set; } = new();
+    /// <summary>Instala o ANR FG (frame generation) automaticamente ao clicar em Jogar, se ainda não estiver instalado.</summary>
+    public bool AnrAutoInstall { get; set; }
 }
 
 /// <summary>Jogo adicionado à mão (qualquer .exe).</summary>

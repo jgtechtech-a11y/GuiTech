@@ -31,6 +31,19 @@
     <Resource Include="Assets\logo-dark.png" />
   </ItemGroup>
 
+  <!-- ANR FG V.B20 (frame generation da Apex Compute + OptiScaler) embutido no executável e, por
+       consequência, no instalador. O zip é o pacote oficial "full" (SHA-256 conferido por
+       AnrInstaller.PackageZipSha256). A licença GPL-3.0 do OptiScaler acompanha a instalação.
+       O código-fonte do OptiScaler (exigência GPL-3.0) deve acompanhar a distribuição: colocando
+       Assets\anr\anr-fg-V.B20-full-optiscaler-source.zip aqui, ele vai junto para a pasta anr\. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\anr\anr-fg-V.B20-full.zip" LogicalName="anr-fg-V.B20-full.zip" />
+    <Content Include="Assets\anr\OptiScaler-GPL-3.0.txt" Link="anr\OptiScaler-GPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\anr\ANR-FG-README.txt" Link="anr\ANR-FG-README.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\anr\FONTE-OPTISCALER.txt" Link="anr\FONTE-OPTISCALER.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\anr\anr-fg-V.B20-full-optiscaler-source.zip" Condition="Exists('Assets\anr\anr-fg-V.B20-full-optiscaler-source.zip')" Link="anr\anr-fg-V.B20-full-optiscaler-source.zip" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Os testes automáticos ficam em GuiTech.Tests\ (dentro do repositório, mas fora deste
        projeto). Sem estes Remove, o SDK pegaria os .cs e os bin\obj deles junto com o app. -->
   <ItemGroup>
