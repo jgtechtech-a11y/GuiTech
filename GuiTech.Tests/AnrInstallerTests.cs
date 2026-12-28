@@ -162,6 +162,54 @@ public sealed class AnrInstallerTests : IDisposable
     }
 
     [Fact]
+    public void Ajustes_do_nr_fg_ini_leem_e_gravam_preservando_o_resto()
+    {
+        string jogo = Jogo(NewDir("t1"));
+        AnrInstaller.Install(jogo, Pacote());
+        string ini = AnrInstaller.TuningPath(jogo);
+        File.WriteAllText(ini,
+            "; comentario\nbuild = user\npath = auto\nmax_generated = 5\nscene_cut = 1\nnits_per_unit = 80\nchave_desconhecida = 42\n");
+        Assert.Equal(new AnrTuning(5, 1, "auto", 80), AnrInstaller.ReadTuning(jogo));
+
+        AnrInstaller.WriteTuning(jogo, new AnrTuning(2, 0, "coopmat", 120.5));
+
+        Assert.Equal(new AnrTuning(2, 0, "coopmat", 120.5), AnrInstaller.ReadTuning(jogo));
+        string text = File.ReadAllText(ini);
+        Assert.Contains("; comentario", text);
+        Assert.Contains("build = user", text);
+        Assert.Contains("chave_desconhecida = 42", text);
+        Assert.Contains("max_generated = 2", text);
+        Assert.Contains("scene_cut = 0", text);
+        Assert.Contains("path = coopmat", text);
+        Assert.Contains("nits_per_unit = 120.5", text);
+    }
+
+    [Fact]
+    public void Ajustes_adicionam_chaves_ausentes_e_validam_valores()
+    {
+        string jogo = Jogo(NewDir("t2"));
+        AnrInstaller.Install(jogo, Pacote());
+        Assert.Equal(AnrTuning.Default, AnrInstaller.ReadTuning(jogo)); // arquivo sem as chaves → padrões
+
+        AnrInstaller.WriteTuning(jogo, new AnrTuning(3, 1, "portable", 100));
+        Assert.Equal(new AnrTuning(3, 1, "portable", 100), AnrInstaller.ReadTuning(jogo));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => AnrInstaller.WriteTuning(jogo, new AnrTuning(6, 1, "auto", 80)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => AnrInstaller.WriteTuning(jogo, new AnrTuning(5, 2, "auto", 80)));
+        Assert.Throws<ArgumentException>(() => AnrInstaller.WriteTuning(jogo, new AnrTuning(5, 1, "vulkan", 80)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => AnrInstaller.WriteTuning(jogo, new AnrTuning(5, 1, "auto", 0)));
+        Assert.Equal(new AnrTuning(3, 1, "portable", 100), AnrInstaller.ReadTuning(jogo)); // nada mudou nas tentativas inválidas
+    }
+
+    [Fact]
+    public void Ajustes_sem_instalacao_falham()
+    {
+        string jogo = Jogo(NewDir("t3"));
+        Assert.Null(AnrInstaller.ReadTuning(jogo));
+        Assert.Throws<InvalidOperationException>(() => AnrInstaller.WriteTuning(jogo, AnrTuning.Default));
+    }
+
+    [Fact]
     public void Pacote_embutido_extrai_com_hash_correto()
     {
         string dir = AnrInstaller.EnsurePackageExtracted();

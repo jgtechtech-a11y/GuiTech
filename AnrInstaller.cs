@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -20,6 +21,12 @@ public enum AnrInstallState
 public sealed record AnrInstallResult(string Proxy, bool KeptIni, IReadOnlyList<string> MissingVcRuntime);
 
 public sealed record AnrInspection(AnrInstallState State, string? Proxy, bool GameRunning, string? RunningProcess);
+
+/// <summary>Ajustes do arquivo nr_fg.ini (frame generation do ANR FG).</summary>
+public sealed record AnrTuning(int MaxGenerated, int SceneCut, string Path, double NitsPerUnit)
+{
+    public static AnrTuning Default => new(5, 1, "auto", 80);
+}
 
 /// <summary>
 /// Instala/remove o ANR FG (Apex Neural Rendering V.B20 + OptiScaler) numa pasta de jogo, portando
@@ -277,6 +284,97 @@ public static class AnrInstaller
 
         TryDelete(Path.Combine(game, "OptiScaler.log"));
         Directory.Delete(opti, true);
+    }
+
+    // ---------------------------------------------------------------- ajustes do nr_fg.ini
+
+    /// <summary>Valores aceitos para a chave path (ordem do comentário do pacote oficial).</summary>
+    public static readonly string[] AllowedPaths = { "auto", "coopmat", "packed", "dp4a", "portable", "portable-linalg", "portable-xmx" };
+    public const int MinMaxGenerated = 1, MaxMaxGenerated = 5;
+    public const double MinNits = 1, MaxNits = 10000;
+
+    public static string TuningPath(string gameDir)
+        => System.IO.Path.Combine(Normalize(gameDir), "OptiScaler", "custom", "Apex Neural Rendering FG", "dlssg", "nr_fg.ini");
+
+    /// <summary>Lê os ajustes do nr_fg.ini; null quando o ANR não está instalado (arquivo ausente).</summary>
+    public static AnrTuning? ReadTuning(string gameDir)
+    {
+        string path = TuningPath(gameDir);
+        if (!File.Exists(path)) return null;
+        var map = ReadIni(path);
+        int maxGen = map.TryGetValue("max_generated", out var mg) &&
+                     int.TryParse(mg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mgv)
+            ? Math.Clamp(mgv, MinMaxGenerated, MaxMaxGenerated) : AnrTuning.Default.MaxGenerated;
+        int scene = map.TryGetValue("scene_cut", out var sc) &&
+                    int.TryParse(sc, NumberStyles.Integer, CultureInfo.InvariantCulture, out var scv)
+            ? (scv != 0 ? 1 : 0) : AnrTuning.Default.SceneCut;
+        string calc = map.TryGetValue("path", out var pv) &&
+                      AllowedPaths.Contains(pv, StringComparer.OrdinalIgnoreCase)
+            ? pv.ToLowerInvariant() : AnrTuning.Default.Path;
+        double nits = map.TryGetValue("nits_per_unit", out var nv) &&
+                      double.TryParse(nv, NumberStyles.Float, CultureInfo.InvariantCulture, out var nvv) &&
+                      nvv >= MinNits && nvv <= MaxNits
+            ? nvv : AnrTuning.Default.NitsPerUnit;
+        return new AnrTuning(maxGen, scene, calc, nits);
+    }
+
+    /// <summary>Grava os quatro ajustes no nr_fg.ini preservando comentários e as demais chaves.</summary>
+    public static void WriteTuning(string gameDir, AnrTuning tuning)
+    {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Editar ajustes do ANR FG");
+        if (tuning.MaxGenerated < MinMaxGenerated || tuning.MaxGenerated > MaxMaxGenerated)
+            throw new ArgumentOutOfRangeException(nameof(tuning), $"max_generated deve ficar entre {MinMaxGenerated} e {MaxMaxGenerated}.");
+        if (tuning.SceneCut is not (0 or 1))
+            throw new ArgumentOutOfRangeException(nameof(tuning), "scene_cut deve ser 0 ou 1.");
+        if (!AllowedPaths.Contains(tuning.Path, StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException($"path inválido: {tuning.Path}. Use {string.Join(", ", AllowedPaths)}.", nameof(tuning));
+        if (double.IsNaN(tuning.NitsPerUnit) || double.IsInfinity(tuning.NitsPerUnit) ||
+            tuning.NitsPerUnit < MinNits || tuning.NitsPerUnit > MaxNits)
+            throw new ArgumentOutOfRangeException(nameof(tuning), $"nits_per_unit deve ficar entre {MinNits} e {MaxNits}.");
+
+        string path = TuningPath(gameDir);
+        if (!File.Exists(path))
+            throw new InvalidOperationException("nr_fg.ini não encontrado. Instale o ANR FG antes de ajustar.");
+
+        var lines = File.ReadAllLines(path).ToList();
+        SetIniValue(lines, "max_generated", tuning.MaxGenerated.ToString(CultureInfo.InvariantCulture));
+        SetIniValue(lines, "scene_cut", tuning.SceneCut == 1 ? "1" : "0");
+        SetIniValue(lines, "path", tuning.Path.ToLowerInvariant());
+        SetIniValue(lines, "nits_per_unit", tuning.NitsPerUnit.ToString("0.###", CultureInfo.InvariantCulture));
+        File.WriteAllLines(path, lines);
+    }
+
+    private static Dictionary<string, string> ReadIni(string path)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in File.ReadAllLines(path))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
+            int eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+            string key = line[..eq].Trim();
+            string value = line[(eq + 1)..].Trim();
+            int cut = value.IndexOfAny(new[] { ';', '#' });
+            if (cut >= 0) value = value[..cut].Trim();
+            map[key] = value;
+        }
+        return map;
+    }
+
+    private static void SetIniValue(List<string> lines, string key, string value)
+    {
+        bool found = false;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string t = lines[i].TrimStart();
+            if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
+            int eq = t.IndexOf('=');
+            if (eq <= 0 || !t[..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
+            lines[i] = $"{key} = {value}";
+            found = true;
+        }
+        if (!found) lines.Add($"{key} = {value}");
     }
 
     // ---------------------------------------------------------------- proxy / exe

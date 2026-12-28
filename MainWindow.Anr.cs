@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 
 namespace GuiTech;
 
@@ -25,6 +27,7 @@ public partial class MainWindow
             LAnrStatus.Text = "Pasta do jogo não encontrada. Escolha o .exe em Desempenho.";
             BtnAnrInstall.Visibility = Visibility.Collapsed;
             BtnAnrRemove.Visibility = Visibility.Collapsed;
+            LAnrTuning.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -51,6 +54,81 @@ public partial class MainWindow
         }
         BtnAnrInstall.IsEnabled = !_anrBusy && !running && info.State == AnrInstallState.NotInstalled;
         BtnAnrRemove.IsEnabled = !_anrBusy && !running && installed;
+
+        LoadAnrTuning(dir, installed, running);
+    }
+
+    /// <summary>Mostra/oculta e preenche os campos do nr_fg.ini conforme o estado da instalação.</summary>
+    private void LoadAnrTuning(string dir, bool installed, bool running)
+    {
+        LAnrTuning.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+        if (!installed) return;
+        EnsureAnrPathItems();
+
+        bool canEdit = !_anrBusy && !running;
+        var t = AnrInstaller.ReadTuning(dir);
+        if (t == null)
+        {
+            SetAnrTuningEnabled(false);
+            LAnrTuningStatus.Text = "nr_fg.ini não encontrado na pasta do ANR FG.";
+            return;
+        }
+        foreach (var rb in LAnrMaxGenPanel.Children.OfType<RadioButton>())
+            rb.IsChecked = string.Equals((string)rb.Tag, t.MaxGenerated.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        LChkAnrSceneCut.IsChecked = t.SceneCut == 1;
+        if (!LAnrPathBox.Items.Contains(t.Path)) LAnrPathBox.Items.Add(t.Path);
+        LAnrPathBox.SelectedItem = t.Path;
+        LAnrNitsBox.Text = t.NitsPerUnit.ToString("0.###", CultureInfo.InvariantCulture);
+        SetAnrTuningEnabled(canEdit);
+        LAnrTuningStatus.Text = running
+            ? "Jogo aberto: feche-o para editar os ajustes."
+            : "Os ajustes valem ao reiniciar o jogo depois de aplicar.";
+    }
+
+    private void EnsureAnrPathItems()
+    {
+        if (LAnrPathBox.Items.Count > 0) return;
+        foreach (string p in AnrInstaller.AllowedPaths) LAnrPathBox.Items.Add(p);
+    }
+
+    private void SetAnrTuningEnabled(bool on)
+    {
+        foreach (var rb in LAnrMaxGenPanel.Children.OfType<RadioButton>()) rb.IsEnabled = on;
+        LChkAnrSceneCut.IsEnabled = on;
+        LAnrPathBox.IsEnabled = on;
+        LAnrNitsBox.IsEnabled = on;
+        BtnAnrApply.IsEnabled = on;
+    }
+
+    private void BtnAnrApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (_anrBusy || _lg == null || _lp == null) return;
+        string? dir = CurrentGameDir(_lg);
+        if (dir == null) { LAnrTuningStatus.Text = "Pasta do jogo não encontrada."; return; }
+
+        string? tag = LAnrMaxGenPanel.Children.OfType<RadioButton>()
+            .FirstOrDefault(r => r.IsChecked == true)?.Tag as string;
+        if (!int.TryParse(tag, NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxGen))
+        {
+            LAnrTuningStatus.Text = "Escolha a quantidade de quadros gerados por quadro real.";
+            return;
+        }
+        string calcPath = LAnrPathBox.SelectedItem as string ?? "auto";
+        string nitsText = LAnrNitsBox.Text.Trim().Replace(',', '.');
+        if (!double.TryParse(nitsText, NumberStyles.Float, CultureInfo.InvariantCulture, out double nits))
+        {
+            LAnrTuningStatus.Text = "nits_per_unit inválido: informe um número (ex.: 80).";
+            return;
+        }
+
+        try
+        {
+            var tuning = new AnrTuning(maxGen, LChkAnrSceneCut.IsChecked == true ? 1 : 0, calcPath, nits);
+            AnrInstaller.WriteTuning(dir, tuning);
+            LAnrTuningStatus.Text = "Ajustes gravados no nr_fg.ini. Reinicie o jogo para valer.";
+            LStatus.Text = "ANR FG: ajustes do nr_fg.ini aplicados.";
+        }
+        catch (Exception ex) { LAnrTuningStatus.Text = "ANR FG: " + ex.Message; }
     }
 
     private async void BtnAnrInstall_Click(object sender, RoutedEventArgs e)

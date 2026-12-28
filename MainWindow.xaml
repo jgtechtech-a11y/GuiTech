@@ -1581,6 +1581,24 @@
                                         estar fechado e o efeito vale ao abrir de novo. Os arquivos originais ficam em OptiScaler\nr_fg_backup
                                         e o Remover restaura tudo. Não use em jogos online com anticheat (EasyAntiCheat, BattlEye): risco de banimento.
                                     </TextBlock>
+                                    <StackPanel x:Name="LAnrTuning" Visibility="Collapsed" Margin="0,12,0,0">
+                                        <TextBlock Text="AJUSTES DO FRAME GENERATION (nr_fg.ini)" Style="{StaticResource Label}"/>
+                                        <TextBlock Text="Quadros gerados por quadro real (max_generated)" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,8,0,0"/>
+                                        <WrapPanel x:Name="LAnrMaxGenPanel" Margin="0,4,0,8">
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 2×" Tag="1"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 3×" Tag="2"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 4×" Tag="3"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 5×" Tag="4"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 6×" Tag="5"/>
+                                        </WrapPanel>
+                                        <CheckBox x:Name="LChkAnrSceneCut" Content="Não interpolar em corte de câmera/cena (scene_cut)" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Caminho de cálculo (path)" Foreground="{DynamicResource Muted}" FontSize="12"/>
+                                        <ComboBox x:Name="LAnrPathBox" MinWidth="200" HorizontalAlignment="Left" Margin="0,4,0,8"/>
+                                        <TextBlock Text="Luminância do HDR10 (nits_per_unit)" Foreground="{DynamicResource Muted}" FontSize="12"/>
+                                        <TextBox x:Name="LAnrNitsBox" Width="100" HorizontalAlignment="Left" Margin="0,4,0,10" Tag="ex.: 80"/>
+                                        <Button x:Name="BtnAnrApply" Style="{StaticResource OutlineButton}" Content="Aplicar ajustes do nr_fg.ini" Padding="14,8" Click="BtnAnrApply_Click"/>
+                                        <TextBlock x:Name="LAnrTuningStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
