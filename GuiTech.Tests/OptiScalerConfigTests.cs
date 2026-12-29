@@ -151,7 +151,7 @@ public sealed class OptiScalerConfigTests : IDisposable
         OptiScalerConfig.SetEnabled(_dir, true);
         var on = OptiScalerConfig.Read(_dir)!;
         Assert.Equal("true", on.FrameGenEnabled);
-        Assert.Equal("auto", on.FgInput);
+        Assert.Equal("nvngxfg", on.FgInput);
 
         // O resto do arquivo fica intacto.
         string text = File.ReadAllText(ini);

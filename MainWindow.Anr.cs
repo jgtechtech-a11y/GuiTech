@@ -323,7 +323,7 @@ public partial class MainWindow
 
             // Mantém o combo FG Input sincronizado com o toggle.
             if (LScFgInput != null)
-                SetCombo(LScFgInput, FgInputChoices, on ? "auto" : "nofg");
+                SetCombo(LScFgInput, FgInputChoices, on ? "nvngxfg" : "nofg");
 
             LStatus.Text = $"ANR FG: frame generation {(on ? "ligado" : "desligado")}. " +
                 "Feche completamente o jogo e abra de novo para valer.";
