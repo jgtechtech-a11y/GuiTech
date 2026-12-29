@@ -75,13 +75,12 @@ public partial class MainWindow
         if (installed)
         {
             var opt = OptiScalerConfig.Read(dir);
-            string? iniPath = OptiScalerConfig.IniPath(dir);
-            bool iniExists = File.Exists(iniPath);
-            bool fgOn = opt?.FrameGenEnabled is "true" or "auto";
+            // O que realmente controla se o ANR FG está ativo é o FGInput (nvngxfg = ligado, nofg = desligado).
+            // O Enabled=auto já vem no pacote oficial e funcionava; não é ele que liga/desliga o FG.
+            bool fgOn = opt?.FgInput == "nvngxfg";
             BtnAnrFgEnabled.IsChecked = fgOn;
             BtnAnrFgEnabled.Content = fgOn ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
             BtnAnrFgEnabled.IsEnabled = !_anrBusy && !running;
-            LAnrStatus.Text += $" | INI: {(iniExists ? "ok" : "não encontrado em " + iniPath)}";
         }
 
         LoadAnrTuning(dir, installed, running);
