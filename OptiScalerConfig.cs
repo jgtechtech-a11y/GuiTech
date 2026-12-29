@@ -94,7 +94,11 @@ public static class OptiScalerConfig
         File.WriteAllLines(path, lines, new UTF8Encoding(false));
     }
 
-    /// <summary>Liga ou desliga só o Frame Generation (Enabled em [FrameGen]) sem desinstalar o ANR.</summary>
+    /// <summary>Liga ou desliga só o Frame Generation sem desinstalar o ANR.</summary>
+    /// <remarks>
+    /// Quando desliga, grava Enabled=false e FGInput=nofg para garantir que o jogo pare de gerar quadros.
+    /// Quando liga, grava Enabled=true e FGInput=auto. O jogo precisa ser fechado e reaberto para valer.
+    /// </remarks>
     public static void SetEnabled(string gameDir, bool enabled)
     {
         GuiTechTestIsolation.ThrowIfPersistentOperationBlocked("Editar ajustes do OptiScaler");
@@ -103,6 +107,7 @@ public static class OptiScalerConfig
             throw new InvalidOperationException("OptiScaler.ini não encontrado. Instale o ANR FG antes de ajustar.");
         var lines = File.ReadAllLines(path).ToList();
         SetIniValue(lines, "FrameGen", "Enabled", enabled ? "true" : "false");
+        SetIniValue(lines, "FrameGen", "FGInput", enabled ? "auto" : "nofg");
         File.WriteAllLines(path, lines, new UTF8Encoding(false));
     }
 

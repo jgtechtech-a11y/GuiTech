@@ -320,7 +320,13 @@ public partial class MainWindow
             bool on = BtnAnrFgEnabled.IsChecked == true;
             OptiScalerConfig.SetEnabled(dir, on);
             BtnAnrFgEnabled.Content = on ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
-            LStatus.Text = $"ANR FG: frame generation {(on ? "ligado" : "desligado")}. Reinicie o jogo para valer.";
+
+            // Mantém o combo FG Input sincronizado com o toggle.
+            if (LScFgInput != null)
+                SetCombo(LScFgInput, FgInputChoices, on ? "auto" : "nofg");
+
+            LStatus.Text = $"ANR FG: frame generation {(on ? "ligado" : "desligado")}. " +
+                "Feche completamente o jogo e abra de novo para valer.";
         }
         catch (Exception ex) { LStatus.Text = "ANR FG: " + ex.Message; }
     }
