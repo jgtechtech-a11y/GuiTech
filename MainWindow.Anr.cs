@@ -28,6 +28,7 @@ public partial class MainWindow
             BtnAnrInstall.Visibility = Visibility.Collapsed;
             BtnAnrRemove.Visibility = Visibility.Collapsed;
             LAnrTuning.Visibility = Visibility.Collapsed;
+            LScCard.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -56,6 +57,105 @@ public partial class MainWindow
         BtnAnrRemove.IsEnabled = !_anrBusy && !running && installed;
 
         LoadAnrTuning(dir, installed, running);
+        LoadOptiScalerUi(dir, installed, running);
+    }
+
+    // ---------------------------------------------------------------- OptiScaler.ini (menu do Insert)
+
+    private sealed class Choice
+    {
+        public string Value { get; }
+        public string Label { get; }
+        public Choice(string value, string label) { Value = value; Label = label; }
+    }
+
+    private static readonly Choice[] TriChoices =
+    {
+        new("auto", "Automático (padrão)"), new("true", "Ligado"), new("false", "Desligado"),
+    };
+
+    private static readonly Choice[] FgEnabledChoices =
+    {
+        new("auto", "Automático (segue o jogo)"), new("true", "Ligado"), new("false", "Desligado"),
+    };
+
+    private static readonly Choice[] FgInputChoices =
+    {
+        new("auto", "auto (padrão)"), new("nofg", "nofg (sem FG)"), new("dlssg", "dlssg (DLSS-G/Streamline)"),
+        new("nvngxfg", "nvngxfg (DLSS-G + ANR FG)"), new("fsrfg", "fsrfg (FSR 3 FG)"), new("fsrfg30", "fsrfg30 (FSR 3.0 FG)"),
+        new("upscaler", "upscaler"), new("xefg", "xefg (XeSS FG)"),
+    };
+
+    private static readonly Choice[] FgOutputChoices =
+    {
+        new("auto", "auto (padrão)"), new("nofg", "nofg (sem FG)"), new("fsrfg", "fsrfg (FSR FG)"),
+        new("xefg", "xefg (XeSS FG)"), new("dlssg", "dlssg (DLSS-G)"),
+    };
+
+    private static Choice[] NamedChoices(string[] values)
+        => values.Select(v => new Choice(v, v == "auto" ? "auto (padrão)" : v)).ToArray();
+
+    private static void SetCombo(ComboBox box, Choice[] choices, string value)
+    {
+        box.DisplayMemberPath = nameof(Choice.Label);
+        box.SelectedValuePath = nameof(Choice.Value);
+        var items = choices.ToList();
+        if (!items.Any(c => string.Equals(c.Value, value, StringComparison.OrdinalIgnoreCase)))
+            items.Add(new Choice(value, value));
+        box.ItemsSource = items;
+        box.SelectedValue = items.First(c => string.Equals(c.Value, value, StringComparison.OrdinalIgnoreCase)).Value;
+    }
+
+    private static string ComboValue(ComboBox box) => box.SelectedValue as string ?? "auto";
+
+    private void LoadOptiScalerUi(string dir, bool installed, bool running)
+    {
+        if (LScCard == null) return;
+        var opts = installed ? OptiScalerConfig.Read(dir) : null;
+        LScCard.Visibility = opts != null ? Visibility.Visible : Visibility.Collapsed;
+        if (opts == null) return;
+
+        SetCombo(LScDx11, NamedChoices(OptiScalerConfig.Dx11Upscalers), opts.Dx11Upscaler);
+        SetCombo(LScDx12, NamedChoices(OptiScalerConfig.Dx12Upscalers), opts.Dx12Upscaler);
+        SetCombo(LScVk, NamedChoices(OptiScalerConfig.VulkanUpscalers), opts.VulkanUpscaler);
+        SetCombo(LScInDlss, TriChoices, opts.EnableDlssInputs);
+        SetCombo(LScInXess, TriChoices, opts.EnableXeSSInputs);
+        SetCombo(LScInFsr2, TriChoices, opts.EnableFsr2Inputs);
+        SetCombo(LScInFsr3, TriChoices, opts.EnableFsr3Inputs);
+        SetCombo(LScInFfx, TriChoices, opts.EnableFfxInputs);
+        SetCombo(LScFgEnabled, FgEnabledChoices, opts.FrameGenEnabled);
+        SetCombo(LScFgInput, FgInputChoices, opts.FgInput);
+        SetCombo(LScFgOutput, FgOutputChoices, opts.FgOutput);
+        LScFgProvider.Text = $"Substituto do nvngx_dlssg: {opts.FgNvngxReplacement} (definido pelo pacote ANR; não é alterado aqui).";
+        LScFpsLimit.Text = opts.FramerateLimit;
+
+        bool canEdit = !_anrBusy && !running;
+        LScDx11.IsEnabled = LScDx12.IsEnabled = LScVk.IsEnabled = canEdit;
+        LScInDlss.IsEnabled = LScInXess.IsEnabled = LScInFsr2.IsEnabled = LScInFsr3.IsEnabled = LScInFfx.IsEnabled = canEdit;
+        LScFgEnabled.IsEnabled = LScFgInput.IsEnabled = LScFgOutput.IsEnabled = canEdit;
+        LScFpsLimit.IsEnabled = BtnScApply.IsEnabled = canEdit;
+        LScStatus.Text = running
+            ? "Jogo aberto: feche-o para editar os ajustes."
+            : "Os ajustes valem ao reiniciar o jogo depois de aplicar.";
+    }
+
+    private void BtnScApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (_anrBusy || _lg == null || _lp == null) return;
+        string? dir = CurrentGameDir(_lg);
+        if (dir == null) { LScStatus.Text = "Pasta do jogo não encontrada."; return; }
+        try
+        {
+            var opts = new OptiScalerOptions(
+                ComboValue(LScDx11), ComboValue(LScDx12), ComboValue(LScVk),
+                ComboValue(LScInDlss), ComboValue(LScInXess), ComboValue(LScInFsr2), ComboValue(LScInFsr3), ComboValue(LScInFfx),
+                ComboValue(LScFgEnabled), ComboValue(LScFgInput), ComboValue(LScFgOutput),
+                LScFpsLimit.Text, "");
+            OptiScalerConfig.Write(dir, opts);
+            LScStatus.Text = "Ajustes gravados no OptiScaler.ini. Reinicie o jogo para valer.";
+            LStatus.Text = "OptiScaler: ajustes do menu aplicados.";
+        }
+        catch (Exception ex) { LScStatus.Text = "OptiScaler: " + ex.Message; }
     }
 
     /// <summary>Mostra/oculta e preenche os campos do nr_fg.ini conforme o estado da instalação.</summary>
