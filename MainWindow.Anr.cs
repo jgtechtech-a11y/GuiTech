@@ -75,10 +75,13 @@ public partial class MainWindow
         if (installed)
         {
             var opt = OptiScalerConfig.Read(dir);
+            string? iniPath = OptiScalerConfig.IniPath(dir);
+            bool iniExists = File.Exists(iniPath);
             bool fgOn = opt?.FrameGenEnabled is "true" or "auto";
             BtnAnrFgEnabled.IsChecked = fgOn;
             BtnAnrFgEnabled.Content = fgOn ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
             BtnAnrFgEnabled.IsEnabled = !_anrBusy && !running;
+            LAnrStatus.Text += $" | INI: {(iniExists ? "ok" : "não encontrado em " + iniPath)}";
         }
 
         LoadAnrTuning(dir, installed, running);
