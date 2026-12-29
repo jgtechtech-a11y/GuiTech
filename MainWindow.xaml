@@ -1494,6 +1494,75 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- OptiScaler: opções do menu do Insert gravadas no OptiScaler.ini -->
+                            <Border x:Name="LScCard" Style="{StaticResource CardBorder}" Margin="0,0,0,12" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock Text="OPTISCALER · AJUSTES DO MENU (SEM O INSERT)" Style="{StaticResource Label}"/>
+                                    <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,6">
+                                        As mesmas opções do menu que abre com Insert no jogo, gravadas no OptiScaler.ini da pasta.
+                                        Vale ao reiniciar o jogo; o menu do Insert continua funcionando para ver o status ao vivo.
+                                    </TextBlock>
+
+                                    <TextBlock Text="UPSCALING" Style="{StaticResource Label}" Margin="0,4,0,4"/>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Upscaler DX11 (Dx11Upscaler)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScDx11" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Upscaler DX12 (Dx12Upscaler)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScDx12" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Upscaler Vulkan (VulkanUpscaler)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScVk" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Entrada DLSS (EnableDlssInputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScInDlss" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Entrada XeSS (EnableXeSSInputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScInXess" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Entrada FSR 2 (EnableFsr2Inputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScInFsr2" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Entrada FSR 3 (EnableFsr3Inputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScInFsr3" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Entrada FidelityFX (EnableFfxInputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScInFfx" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+
+                                    <TextBlock Text="FRAME GENERATION" Style="{StaticResource Label}" Margin="0,8,0,4"/>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Frame Generation (Enabled)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScFgEnabled" MinWidth="200" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="FG Input (fonte)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScFgInput" MinWidth="220" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="FG Output (saída)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="LScFgOutput" MinWidth="220" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="LScFgProvider" Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
+
+                                    <TextBlock Text="FRAMERATE" Style="{StaticResource Label}" Margin="0,8,0,4"/>
+                                    <WrapPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Limite de FPS (FramerateLimit)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="LScFpsLimit" Width="120" Margin="0,0,0,4" Tag="auto ou FPS (ex.: 60)"/>
+                                    </WrapPanel>
+
+                                    <Button x:Name="BtnScApply" Style="{StaticResource OutlineButton}" Content="Aplicar ajustes do OptiScaler.ini" Padding="14,8" Margin="0,6,0,0" Click="BtnScApply_Click"/>
+                                    <TextBlock x:Name="LScStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Desempenho -->
                             <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                                 <StackPanel>
@@ -1603,74 +1672,6 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- OptiScaler: opções do menu do Insert gravadas no OptiScaler.ini -->
-                            <Border x:Name="LScCard" Style="{StaticResource CardBorder}" Margin="0,0,0,12" Visibility="Collapsed">
-                                <StackPanel>
-                                    <TextBlock Text="OPTISCALER · AJUSTES DO MENU (SEM O INSERT)" Style="{StaticResource Label}"/>
-                                    <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,6">
-                                        As mesmas opções do menu que abre com Insert no jogo, gravadas no OptiScaler.ini da pasta.
-                                        Vale ao reiniciar o jogo; o menu do Insert continua funcionando para ver o status ao vivo.
-                                    </TextBlock>
-
-                                    <TextBlock Text="UPSCALING" Style="{StaticResource Label}" Margin="0,4,0,4"/>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Upscaler DX11 (Dx11Upscaler)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScDx11" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Upscaler DX12 (Dx12Upscaler)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScDx12" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Upscaler Vulkan (VulkanUpscaler)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScVk" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Entrada DLSS (EnableDlssInputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScInDlss" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Entrada XeSS (EnableXeSSInputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScInXess" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Entrada FSR 2 (EnableFsr2Inputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScInFsr2" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Entrada FSR 3 (EnableFsr3Inputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScInFsr3" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Entrada FidelityFX (EnableFfxInputs)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScInFfx" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-
-                                    <TextBlock Text="FRAME GENERATION" Style="{StaticResource Label}" Margin="0,8,0,4"/>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Frame Generation (Enabled)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScFgEnabled" MinWidth="200" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="FG Input (fonte)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScFgInput" MinWidth="220" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="FG Output (saída)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="LScFgOutput" MinWidth="220" Margin="0,0,0,4"/>
-                                    </WrapPanel>
-                                    <TextBlock x:Name="LScFgProvider" Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
-
-                                    <TextBlock Text="FRAMERATE" Style="{StaticResource Label}" Margin="0,8,0,4"/>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Limite de FPS (FramerateLimit)" Foreground="{DynamicResource Muted}" FontSize="12" Width="190" VerticalAlignment="Center"/>
-                                        <TextBox x:Name="LScFpsLimit" Width="120" Margin="0,0,0,4" Tag="auto ou FPS (ex.: 60)"/>
-                                    </WrapPanel>
-
-                                    <Button x:Name="BtnScApply" Style="{StaticResource OutlineButton}" Content="Aplicar ajustes do OptiScaler.ini" Padding="14,8" Margin="0,6,0,0" Click="BtnScApply_Click"/>
-                                    <TextBlock x:Name="LScStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
