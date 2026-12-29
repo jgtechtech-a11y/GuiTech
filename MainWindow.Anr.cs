@@ -56,6 +56,16 @@ public partial class MainWindow
         BtnAnrInstall.IsEnabled = !_anrBusy && !running && info.State == AnrInstallState.NotInstalled;
         BtnAnrRemove.IsEnabled = !_anrBusy && !running && installed;
 
+        BtnAnrFgEnabled.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+        if (installed)
+        {
+            var opt = OptiScalerConfig.Read(dir);
+            bool fgOn = opt?.FrameGenEnabled == "true";
+            BtnAnrFgEnabled.IsChecked = fgOn;
+            BtnAnrFgEnabled.Content = fgOn ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
+            BtnAnrFgEnabled.IsEnabled = !_anrBusy && !running;
+        }
+
         LoadAnrTuning(dir, installed, running);
         LoadOptiScalerUi(dir, installed, running);
     }
@@ -298,5 +308,20 @@ public partial class MainWindow
             _anrBusy = false;
             RefreshAnrUi(g, p);
         }
+    }
+
+    private void BtnAnrFgEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (_anrBusy || _lg == null) return;
+        string? dir = CurrentGameDir(_lg);
+        if (dir == null) { LStatus.Text = "ANR FG: pasta do jogo não encontrada."; return; }
+        try
+        {
+            bool on = BtnAnrFgEnabled.IsChecked == true;
+            OptiScalerConfig.SetEnabled(dir, on);
+            BtnAnrFgEnabled.Content = on ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
+            LStatus.Text = $"ANR FG: frame generation {(on ? "ligado" : "desligado")}. Reinicie o jogo para valer.";
+        }
+        catch (Exception ex) { LStatus.Text = "ANR FG: " + ex.Message; }
     }
 }

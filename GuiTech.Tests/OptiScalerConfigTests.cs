@@ -135,6 +135,25 @@ public sealed class OptiScalerConfigTests : IDisposable
     }
 
     [Fact]
+    public void SetEnabled_altera_somente_a_chave_Enabled_de_FrameGen()
+    {
+        string ini = OptiScalerConfig.IniPath(_dir);
+        File.WriteAllText(ini, SampleIni);
+
+        OptiScalerConfig.SetEnabled(_dir, true);
+        Assert.Equal("true", OptiScalerConfig.Read(_dir)!.FrameGenEnabled);
+
+        OptiScalerConfig.SetEnabled(_dir, false);
+        Assert.Equal("false", OptiScalerConfig.Read(_dir)!.FrameGenEnabled);
+
+        // O resto do arquivo fica intacto.
+        string text = File.ReadAllText(ini);
+        Assert.Contains("; arquivo de exemplo", text);
+        Assert.Contains("FGNvngxReplacement=Apex Neural Rendering FG", text);
+        Assert.Contains("Dx12Upscaler=dlss", text);
+    }
+
+    [Fact]
     public void Framerate_aceita_auto_virgula_e_zero()
     {
         Assert.Equal("auto", OptiScalerConfig.NormalizeFramerateLimit(null));

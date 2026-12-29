@@ -1455,6 +1455,45 @@
                             </Grid>
                             <TextBlock x:Name="LStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,16"/>
 
+                            <!-- Frame generation ANR FG (Apex Neural Rendering) -->
+                            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="FRAME GENERATION (ANR FG)" Style="{StaticResource Label}"/>
+                                    <TextBlock x:Name="LAnrStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,8"/>
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button x:Name="BtnAnrInstall" Style="{StaticResource PrimaryButton}" Content="Instalar ANR FG" Padding="16,8" Margin="0,0,10,0" Click="BtnAnrInstall_Click"/>
+                                        <Button x:Name="BtnAnrRemove" Style="{StaticResource OutlineButton}" Content="Remover ANR FG" Padding="14,8" Margin="0,0,10,0" Click="BtnAnrRemove_Click"/>
+                                    </WrapPanel>
+                                    <ToggleButton x:Name="BtnAnrFgEnabled" Style="{StaticResource OutlineButton}" Content="Frame Generation: Desligado" Padding="14,8" Margin="0,8,0,0" Click="BtnAnrFgEnabled_Click" Visibility="Collapsed"/>
+                                    <CheckBox x:Name="LChkAnrAuto" Content="Instalar ANR FG automaticamente ao clicar em Jogar" Margin="0,8,0,0" Click="LProfile_Changed"/>
+                                    <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap">
+                                        O ANR FG troca o DLSS-G do jogo por frame generation da Apex Compute (pacote oficial V.B20, embutido
+                                        neste programa): copia o OptiScaler como dxgi.dll (ou winmm.dll em jogos Vulkan) e o nvngx_dlssg.dll
+                                        para a pasta do jogo. Funciona com RTX 20/GTX 16 ou mais nova, Radeon RX 5000+ e Arc A/B; o jogo precisa
+                                        estar fechado e o efeito vale ao abrir de novo. Os arquivos originais ficam em OptiScaler\nr_fg_backup
+                                        e o Remover restaura tudo. Não use em jogos online com anticheat (EasyAntiCheat, BattlEye): risco de banimento.
+                                    </TextBlock>
+                                    <StackPanel x:Name="LAnrTuning" Visibility="Collapsed" Margin="0,12,0,0">
+                                        <TextBlock Text="AJUSTES DO FRAME GENERATION (nr_fg.ini)" Style="{StaticResource Label}"/>
+                                        <TextBlock Text="Quadros gerados por quadro real (max_generated)" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,8,0,0"/>
+                                        <WrapPanel x:Name="LAnrMaxGenPanel" Margin="0,4,0,8">
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 2×" Tag="1"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 3×" Tag="2"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 4×" Tag="3"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 5×" Tag="4"/>
+                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 6×" Tag="5"/>
+                                        </WrapPanel>
+                                        <CheckBox x:Name="LChkAnrSceneCut" Content="Não interpolar em corte de câmera/cena (scene_cut)" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Caminho de cálculo (path)" Foreground="{DynamicResource Muted}" FontSize="12"/>
+                                        <ComboBox x:Name="LAnrPathBox" MinWidth="200" HorizontalAlignment="Left" Margin="0,4,0,8"/>
+                                        <TextBlock Text="Luminância do HDR10 (nits_per_unit)" Foreground="{DynamicResource Muted}" FontSize="12"/>
+                                        <TextBox x:Name="LAnrNitsBox" Width="100" HorizontalAlignment="Left" Margin="0,4,0,10" Tag="ex.: 80"/>
+                                        <Button x:Name="BtnAnrApply" Style="{StaticResource OutlineButton}" Content="Aplicar ajustes do nr_fg.ini" Padding="14,8" Click="BtnAnrApply_Click"/>
+                                        <TextBlock x:Name="LAnrTuningStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Desempenho -->
                             <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                                 <StackPanel>
@@ -1561,44 +1600,6 @@
                                         <Button Style="{StaticResource OutlineButton}" Content="+ Adicionar programa" Padding="14,8" Margin="0,0,14,0" Click="BtnAddHelper_Click"/>
                                         <CheckBox x:Name="LHelperClose" Content="Fechar junto com o jogo" IsChecked="True" VerticalAlignment="Center"/>
                                     </WrapPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Frame generation ANR FG (Apex Neural Rendering) -->
-                            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock Text="FRAME GENERATION (ANR FG)" Style="{StaticResource Label}"/>
-                                    <TextBlock x:Name="LAnrStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,8"/>
-                                    <WrapPanel Margin="0,0,0,8">
-                                        <Button x:Name="BtnAnrInstall" Style="{StaticResource PrimaryButton}" Content="Instalar ANR FG" Padding="16,8" Margin="0,0,10,0" Click="BtnAnrInstall_Click"/>
-                                        <Button x:Name="BtnAnrRemove" Style="{StaticResource OutlineButton}" Content="Remover ANR FG" Padding="14,8" Margin="0,0,10,0" Click="BtnAnrRemove_Click"/>
-                                    </WrapPanel>
-                                    <CheckBox x:Name="LChkAnrAuto" Content="Instalar ANR FG automaticamente ao clicar em Jogar" Margin="0,0,0,8" Click="LProfile_Changed"/>
-                                    <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap">
-                                        O ANR FG troca o DLSS-G do jogo por frame generation da Apex Compute (pacote oficial V.B20, embutido
-                                        neste programa): copia o OptiScaler como dxgi.dll (ou winmm.dll em jogos Vulkan) e o nvngx_dlssg.dll
-                                        para a pasta do jogo. Funciona com RTX 20/GTX 16 ou mais nova, Radeon RX 5000+ e Arc A/B; o jogo precisa
-                                        estar fechado e o efeito vale ao abrir de novo. Os arquivos originais ficam em OptiScaler\nr_fg_backup
-                                        e o Remover restaura tudo. Não use em jogos online com anticheat (EasyAntiCheat, BattlEye): risco de banimento.
-                                    </TextBlock>
-                                    <StackPanel x:Name="LAnrTuning" Visibility="Collapsed" Margin="0,12,0,0">
-                                        <TextBlock Text="AJUSTES DO FRAME GENERATION (nr_fg.ini)" Style="{StaticResource Label}"/>
-                                        <TextBlock Text="Quadros gerados por quadro real (max_generated)" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,8,0,0"/>
-                                        <WrapPanel x:Name="LAnrMaxGenPanel" Margin="0,4,0,8">
-                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 2×" Tag="1"/>
-                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 3×" Tag="2"/>
-                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 4×" Tag="3"/>
-                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 5×" Tag="4"/>
-                                            <RadioButton Style="{StaticResource Chip}" GroupName="LAnrMaxGen" Content="até 6×" Tag="5"/>
-                                        </WrapPanel>
-                                        <CheckBox x:Name="LChkAnrSceneCut" Content="Não interpolar em corte de câmera/cena (scene_cut)" Margin="0,0,0,8"/>
-                                        <TextBlock Text="Caminho de cálculo (path)" Foreground="{DynamicResource Muted}" FontSize="12"/>
-                                        <ComboBox x:Name="LAnrPathBox" MinWidth="200" HorizontalAlignment="Left" Margin="0,4,0,8"/>
-                                        <TextBlock Text="Luminância do HDR10 (nits_per_unit)" Foreground="{DynamicResource Muted}" FontSize="12"/>
-                                        <TextBox x:Name="LAnrNitsBox" Width="100" HorizontalAlignment="Left" Margin="0,4,0,10" Tag="ex.: 80"/>
-                                        <Button x:Name="BtnAnrApply" Style="{StaticResource OutlineButton}" Content="Aplicar ajustes do nr_fg.ini" Padding="14,8" Click="BtnAnrApply_Click"/>
-                                        <TextBlock x:Name="LAnrTuningStatus" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
