@@ -321,7 +321,9 @@ public partial class MainWindow
             OptiScalerConfig.SetEnabled(dir, on);
             BtnAnrFgEnabled.Content = on ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
 
-            // Mantém o combo FG Input sincronizado com o toggle.
+            // Mantém os combos do card OptiScaler sincronizados com o toggle.
+            if (LScFgEnabled != null)
+                SetCombo(LScFgEnabled, FgEnabledChoices, on ? "true" : "false");
             if (LScFgInput != null)
                 SetCombo(LScFgInput, FgInputChoices, on ? "nvngxfg" : "nofg");
 
