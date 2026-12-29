@@ -177,9 +177,12 @@
     </Style>
 
     <!-- Botão secundário tipo alternar (liga/desliga): mesmo visual do OutlineButton, para ToggleButton -->
-    <Style x:Key="OutlineToggleButton" TargetType="ToggleButton" BasedOn="{StaticResource PrimaryButton}">
+    <Style x:Key="OutlineToggleButton" TargetType="ToggleButton">
         <Setter Property="Background" Value="{DynamicResource Active}"/>
         <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+        <Setter Property="Padding" Value="14,8"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
