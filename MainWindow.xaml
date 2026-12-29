@@ -1464,7 +1464,7 @@
                                         <Button x:Name="BtnAnrInstall" Style="{StaticResource PrimaryButton}" Content="Instalar ANR FG" Padding="16,8" Margin="0,0,10,0" Click="BtnAnrInstall_Click"/>
                                         <Button x:Name="BtnAnrRemove" Style="{StaticResource OutlineButton}" Content="Remover ANR FG" Padding="14,8" Margin="0,0,10,0" Click="BtnAnrRemove_Click"/>
                                     </WrapPanel>
-                                    <ToggleButton x:Name="BtnAnrFgEnabled" Style="{StaticResource OutlineButton}" Content="Frame Generation: Desligado" Padding="14,8" Margin="0,8,0,0" Click="BtnAnrFgEnabled_Click" Visibility="Collapsed"/>
+                                    <ToggleButton x:Name="BtnAnrFgEnabled" Style="{StaticResource OutlineToggleButton}" Content="Frame Generation: Desligado" Padding="14,8" Margin="0,8,0,0" Click="BtnAnrFgEnabled_Click" Visibility="Collapsed"/>
                                     <CheckBox x:Name="LChkAnrAuto" Content="Instalar ANR FG automaticamente ao clicar em Jogar" Margin="0,8,0,0" Click="LProfile_Changed"/>
                                     <TextBlock Foreground="{DynamicResource Faint}" FontSize="11" TextWrapping="Wrap">
                                         O ANR FG troca o DLSS-G do jogo por frame generation da Apex Compute (pacote oficial V.B20, embutido
