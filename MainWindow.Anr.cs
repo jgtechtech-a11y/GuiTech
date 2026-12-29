@@ -27,12 +27,27 @@ public partial class MainWindow
             LAnrStatus.Text = "Pasta do jogo não encontrada. Escolha o .exe em Desempenho.";
             BtnAnrInstall.Visibility = Visibility.Collapsed;
             BtnAnrRemove.Visibility = Visibility.Collapsed;
+            BtnAnrFgEnabled.Visibility = Visibility.Collapsed;
             LAnrTuning.Visibility = Visibility.Collapsed;
             LScCard.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var info = AnrInstaller.Inspect(dir);
+        AnrInspection info;
+        try
+        {
+            info = AnrInstaller.Inspect(dir);
+        }
+        catch (Exception ex)
+        {
+            LAnrStatus.Text = "ANR FG: erro ao inspecionar — " + ex.Message;
+            BtnAnrInstall.Visibility = Visibility.Collapsed;
+            BtnAnrRemove.Visibility = Visibility.Collapsed;
+            BtnAnrFgEnabled.Visibility = Visibility.Collapsed;
+            LAnrTuning.Visibility = Visibility.Collapsed;
+            LScCard.Visibility = Visibility.Collapsed;
+            return;
+        }
         bool installed = info.State == AnrInstallState.Installed;
         bool running = info.GameRunning;
         BtnAnrInstall.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;

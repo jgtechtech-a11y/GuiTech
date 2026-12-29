@@ -97,8 +97,8 @@ public static class OptiScalerConfig
     /// <summary>Liga ou desliga só o Frame Generation sem desinstalar o ANR.</summary>
     /// <remarks>
     /// Quando desliga, grava Enabled=false e FGInput=nofg para garantir que o jogo pare de gerar quadros.
-    /// Quando liga, grava Enabled=true e FGInput=nvngxfg (fonte do ANR FG) para realmente ativar.
-    /// O jogo precisa ser fechado e reaberto para valer.
+    /// Quando liga, grava Enabled=auto (segue o jogo, como vinha no pacote oficial) e FGInput=nvngxfg
+    /// (fonte do ANR FG). O jogo precisa ser fechado e reaberto para valer.
     /// </remarks>
     public static void SetEnabled(string gameDir, bool enabled)
     {
@@ -107,7 +107,7 @@ public static class OptiScalerConfig
         if (!File.Exists(path))
             throw new InvalidOperationException("OptiScaler.ini não encontrado. Instale o ANR FG antes de ajustar.");
         var lines = File.ReadAllLines(path).ToList();
-        SetIniValue(lines, "FrameGen", "Enabled", enabled ? "true" : "false");
+        SetIniValue(lines, "FrameGen", "Enabled", enabled ? "auto" : "false");
         SetIniValue(lines, "FrameGen", "FGInput", enabled ? "nvngxfg" : "nofg");
         File.WriteAllLines(path, lines, new UTF8Encoding(false));
     }
