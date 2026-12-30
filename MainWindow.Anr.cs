@@ -75,9 +75,7 @@ public partial class MainWindow
         if (installed)
         {
             var opt = OptiScalerConfig.Read(dir);
-            // O que realmente controla se o ANR FG está ativo é o FGInput (nvngxfg = ligado, nofg = desligado).
-            // O Enabled=auto já vem no pacote oficial e funcionava; não é ele que liga/desliga o FG.
-            bool fgOn = opt?.FgInput == "nvngxfg";
+            bool fgOn = opt?.FrameGenEnabled is "true" or "auto";
             BtnAnrFgEnabled.IsChecked = fgOn;
             BtnAnrFgEnabled.Content = fgOn ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
             BtnAnrFgEnabled.IsEnabled = !_anrBusy && !running;
@@ -338,11 +336,9 @@ public partial class MainWindow
             OptiScalerConfig.SetEnabled(dir, on);
             BtnAnrFgEnabled.Content = on ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
 
-            // Mantém os combos do card OptiScaler sincronizados com o toggle.
+            // Mantém só o combo Enabled sincronizado (FGInput/FGOutput não são alterados).
             if (LScFgEnabled != null)
-                SetCombo(LScFgEnabled, FgEnabledChoices, on ? "true" : "false");
-            if (LScFgInput != null)
-                SetCombo(LScFgInput, FgInputChoices, on ? "nvngxfg" : "nofg");
+                SetCombo(LScFgEnabled, FgEnabledChoices, on ? "auto" : "false");
 
             LStatus.Text = $"ANR FG: frame generation {(on ? "ligado" : "desligado")}. " +
                 "Feche completamente o jogo e abra de novo para valer.";

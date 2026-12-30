@@ -97,6 +97,20 @@ public sealed class AnrInstallerTests : IDisposable
     }
 
     [Fact]
+    public void Reinstalar_preserva_OptiScaler_ini_ajustado()
+    {
+        string jogo = Jogo(NewDir("j7"));
+        var pkg = Pacote();
+        AnrInstaller.Install(jogo, pkg);
+        string ini = Path.Combine(jogo, "OptiScaler.ini");
+        File.WriteAllText(ini, "[FrameGen]\nEnabled=auto\nFGInput=upscaler\nFGOutput=dlssg\n");
+
+        AnrInstaller.Install(jogo, pkg);
+
+        Assert.Equal("[FrameGen]\nEnabled=auto\nFGInput=upscaler\nFGOutput=dlssg\n", File.ReadAllText(ini));
+    }
+
+    [Fact]
     public void Reinstalar_mantem_nr_fg_ini_e_o_proxy_anterior()
     {
         string jogo = Jogo(NewDir("j4"));

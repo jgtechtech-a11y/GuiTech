@@ -212,9 +212,13 @@ public static class AnrInstaller
             else Directory.Move(oldDir, newDir);
         }
 
-        // Mantém o nr_fg.ini que o usuário já ajustou.
+        // Mantém os ajustes que o usuário já fez (nr_fg.ini e OptiScaler.ini).
+        // Sobrescrever o OptiScaler.ini apagava a combinação FGInput/FGOutput necessária
+        // em jogos sem DLSS-G nativo e fazia o menu do Insert mostrar tudo "none".
         string ini = Path.Combine(newDir, "dlssg", "nr_fg.ini");
         byte[]? keep = File.Exists(ini) ? File.ReadAllBytes(ini) : null;
+        string optiIniPath = Path.Combine(game, "OptiScaler.ini");
+        byte[]? keepOptiIni = previous != null && File.Exists(optiIniPath) ? File.ReadAllBytes(optiIniPath) : null;
 
         foreach (var entry in new DirectoryInfo(srcGame).EnumerateFileSystemInfos())
         {
@@ -228,6 +232,7 @@ public static class AnrInstaller
             Directory.CreateDirectory(Path.GetDirectoryName(ini)!);
             File.WriteAllBytes(ini, keep);
         }
+        if (keepOptiIni != null) File.WriteAllBytes(optiIniPath, keepOptiIni);
 
         info.Installed.Clear();
         info.Installed[proxy] = Hash(Path.Combine(game, proxy));

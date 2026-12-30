@@ -146,7 +146,7 @@ public sealed class OptiScalerConfigTests : IDisposable
         OptiScalerConfig.SetEnabled(_dir, false);
         var off = OptiScalerConfig.Read(_dir)!;
         Assert.Equal("false", off.FrameGenEnabled);
-        Assert.Equal("nofg", off.FgInput);
+        Assert.Equal("nvngxfg", off.FgInput); // preserva a fonte configurada
 
         OptiScalerConfig.SetEnabled(_dir, true);
         var on = OptiScalerConfig.Read(_dir)!;
