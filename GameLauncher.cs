@@ -178,6 +178,31 @@ public static class GameLauncher
             }
             if (helpers.Count > 0) await Task.Delay(1500, ct);
 
+            // ANR FG: se o perfil pediu, instala na pasta do jogo antes de iniciá-lo (o proxy só é
+            // carregado no start do processo; com o jogo aberto não teria efeito).
+            if (p.AnrAutoInstall && !string.IsNullOrWhiteSpace(g.InstallDir) && Directory.Exists(g.InstallDir))
+            {
+                try
+                {
+                    status("Verificando ANR FG (frame generation)…");
+                    string? anrNote = await Task.Run(() =>
+                    {
+                        var insp = AnrInstaller.Inspect(g.InstallDir);
+                        if (insp.State == AnrInstallState.ThirdPartyOptiScaler)
+                            return "OptiScaler de terceiros detectado; ANR FG não foi alterado.";
+                        if (insp.State == AnrInstallState.Installed) return null;
+                        if (insp.GameRunning) return "jogo já em execução; ANR FG não instalado.";
+                        // Se o usuário desativou o ANR FG pelo botão, não reinstalar automaticamente
+                        // ao clicar em Jogar (ele quer o jogo puro).
+                        if (AnrInstaller.HasSavedSettings(g.InstallDir)) return null;
+                        var r = AnrInstaller.InstallFromEmbedded(g.InstallDir);
+                        return $"ANR FG instalado (OptiScaler como {r.Proxy}).";
+                    });
+                    if (anrNote != null) status(anrNote);
+                }
+                catch (Exception ex) { status("ANR FG não instalado: " + ex.Message); }
+            }
+
             status($"Iniciando {g.Name}…");
             string args = (g.Args + " " + BuildArgs(p)).Trim();
             if (g.IsSteam) Process.Start(new ProcessStartInfo($"steam://rungameid/{g.Id}") { UseShellExecute = true });

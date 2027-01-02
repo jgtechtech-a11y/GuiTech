@@ -1,0 +1,9 @@
+O pacote ANR FG V.B20 embutido no Gui_Tech inclui o OptiScaler (licenca GPL-3.0, texto em
+OptiScaler-GPL-3.0.txt), do projeto https://github.com/optiscaler/OptiScaler .
+
+Codigo-fonte correspondente desta versao (exigencia da GPL-3.0 ao distribuir o binario):
+https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-full-optiscaler-source.zip
+
+Ao distribuir este Setup publicamente com o ANR FG, coloque o zip de codigo-fonte acima em
+Assets\anr\anr-fg-V.B20-full-optiscaler-source.zip no repositorio: o build o copia para a
+pasta anr\ e o instalador passa a inclui-lo automaticamente.
