@@ -1,3 +1,20 @@
+## Novidades da v0.25.19.19 · Gui_Tech
+
+**FRAME GENERATION (ANR FG) embutido na aba Gui_Tech JOGOS**
+- Pacote oficial **Apex Neural Rendering FG V.B20** embutido no instalador: não baixa nada da internet. Ao selecionar um jogo, o card **FRAME GENERATION (ANR FG)** (no topo do painel, junto com **OPTISCALER · AJUSTES DO MENU**) instala o OptiScaler como `dxgi.dll` (ou `winmm.dll` em jogos só-Vulkan) e o `nvngx_dlssg.dll` do ANR na pasta do jogo, guardando backup dos originais em `OptiScaler\nr_fg_backup`.
+- **Ligar / desligar sem perder nada**: o botão alterna entre jogo 100% puro (remove proxy, `OptiScaler.ini` e pasta `OptiScaler`, restaurando os originais) e ANR ativo (reinstala e restaura todos os ajustes guardados no cache do Gui_Tech). Também há a opção de instalar automaticamente ao clicar em **Jogar**, que respeita o estado desligado.
+- **Ajustes do `nr_fg.ini` direto na interface**: `max_generated` (até 2× a 6×), `scene_cut`, `path` (`auto`, `coopmat`, `packed`, `dp4a`, `portable`…) e `nits_per_unit` (HDR10/PQ), preservando o resto do arquivo.
+- **Ajustes do menu do Insert direto na interface**: upscaler DX11/DX12/Vulkan, entradas DLSS/XeSS/FSR/FidelityFX, `FG Input`, `FG Output`, `Enabled` e limite de FPS gravados no `OptiScaler.ini` da pasta do jogo. Para jogos sem DLSS-G nativo, use `FG Input = upscaler` e `FG Output = dlssg (DLSS-G)`; para jogos com DLSS-G nativo, `nvngxfg` + `auto`.
+- Validação real no Days Gone (RX 5600 XT): ~80 fps → ~177–221 fps na mesma cena com tudo no máximo; ciclo ligado → desligado (jogo puro) → religado conferido arquivo por arquivo.
+- **Aviso:** somente jogos offline / single-player. Não usar em jogos online com anticheat (EasyAntiCheat, BattlEye): risco de banimento. O efeito vale ao abrir o jogo de novo.
+
+**Por dentro**
+- Porte fiel do `install.ps1`/`uninstall.ps1` oficial para C# (`AnrInstaller`), com conferência SHA-256 do zip embutido, detecção de proxy ASCII/UTF-16, verificação de backups antes de restaurar, recusa de OptiScaler de terceiros e aviso de VC++ 2015–2022 x64.
+- Texto da licença GPL-3.0 do OptiScaler e `anr\FONTE-OPTISCALER.txt` com o endereço do código-fonte incluídos na instalação.
+- 495 testes automáticos passando antes da publicação.
+
+---
+
 ## Novidades da v0.25.19.18 · Gui_Tech
 
 **RAM Optimizer · APLICAR OTIMIZAÇÃO funciona no perfil Equilibrado**
