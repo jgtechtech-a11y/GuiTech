@@ -50,34 +50,35 @@ public partial class MainWindow
         }
         bool installed = info.State == AnrInstallState.Installed;
         bool running = info.GameRunning;
-        BtnAnrInstall.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+        bool hasSaved = !installed && AnrInstaller.HasSavedSettings(dir);
+        BtnAnrInstall.Visibility = installed || hasSaved ? Visibility.Collapsed : Visibility.Visible;
         BtnAnrRemove.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
         switch (info.State)
         {
             case AnrInstallState.Installed:
                 LAnrStatus.Text = $"Instalado · ANR FG {AnrInstaller.PackageVersion} · OptiScaler como {info.Proxy}" +
-                    (running ? $" · jogo aberto ({info.RunningProcess}) — feche para remover." : " · ative o Frame Generation (DLSS) no jogo.");
+                    (running ? $" · jogo aberto ({info.RunningProcess}) — feche para desativar." : " · ative o Frame Generation (DLSS) no jogo.");
                 break;
             case AnrInstallState.ThirdPartyOptiScaler:
                 LAnrStatus.Text = "Há um OptiScaler de terceiros nesta pasta (sem nr_fg_install.json): o pacote full não o altera. " +
                     "Para esse caso existe o pacote add-on oficial do ANR." + (running ? $" · jogo aberto ({info.RunningProcess})." : "");
                 break;
             default:
-                LAnrStatus.Text = "Não instalado." + (running
-                    ? $" Jogo aberto ({info.RunningProcess}): feche-o para instalar."
-                    : " Feche o jogo antes de instalar; o efeito vale ao abrir de novo.");
+                LAnrStatus.Text = hasSaved
+                    ? "Desativado · jogo puro (sem nenhuma alteração). Seus ajustes estão guardados; clique em Ativar para voltar."
+                    : "Não instalado." + (running
+                        ? $" Jogo aberto ({info.RunningProcess}): feche-o para instalar."
+                        : " Feche o jogo antes de instalar; o efeito vale ao abrir de novo.");
                 break;
         }
-        BtnAnrInstall.IsEnabled = !_anrBusy && !running && info.State == AnrInstallState.NotInstalled;
+        BtnAnrInstall.IsEnabled = !_anrBusy && !running && info.State == AnrInstallState.NotInstalled && !hasSaved;
         BtnAnrRemove.IsEnabled = !_anrBusy && !running && installed;
 
-        BtnAnrFgEnabled.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
-        if (installed)
+        BtnAnrFgEnabled.Visibility = installed || hasSaved ? Visibility.Visible : Visibility.Collapsed;
+        if (installed || hasSaved)
         {
-            var opt = OptiScalerConfig.Read(dir);
-            bool fgOn = opt?.FrameGenEnabled is "true" or "auto";
-            BtnAnrFgEnabled.IsChecked = fgOn;
-            BtnAnrFgEnabled.Content = fgOn ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
+            BtnAnrFgEnabled.IsChecked = installed;
+            BtnAnrFgEnabled.Content = installed ? "Frame Generation: Ligado" : "Frame Generation: Desligado (jogo puro)";
             BtnAnrFgEnabled.IsEnabled = !_anrBusy && !running;
         }
 
@@ -279,13 +280,21 @@ public partial class MainWindow
         try
         {
             LStatus.Text = "Instalando o ANR FG…";
-            var r = await Task.Run(() => AnrInstaller.InstallFromEmbedded(dir));
-            LStatus.Text = $"ANR FG instalado em {dir} (OptiScaler como {r.Proxy}). " +
-                "Abra o jogo e ative o Frame Generation (a opção da NVIDIA, onde houver várias)." +
-                (r.KeptIni ? " O nr_fg.ini que você já tinha foi mantido." : "") +
-                (r.MissingVcRuntime.Count > 0
-                    ? $" Aviso: falta o Visual C++ 2015–2022 x64 ({string.Join(", ", r.MissingVcRuntime)})."
-                    : "");
+            if (AnrInstaller.HasSavedSettings(dir))
+            {
+                await Task.Run(() => AnrInstaller.SetActive(dir, true));
+                LStatus.Text = $"ANR FG reativado em {dir} com todos os seus ajustes. Reinicie o jogo para valer.";
+            }
+            else
+            {
+                var r = await Task.Run(() => AnrInstaller.InstallFromEmbedded(dir));
+                LStatus.Text = $"ANR FG instalado em {dir} (OptiScaler como {r.Proxy}). " +
+                    "Abra o jogo e ative o Frame Generation (a opção da NVIDIA, onde houver várias)." +
+                    (r.KeptIni ? " O nr_fg.ini que você já tinha foi mantido." : "") +
+                    (r.MissingVcRuntime.Count > 0
+                        ? $" Aviso: falta o Visual C++ 2015–2022 x64 ({string.Join(", ", r.MissingVcRuntime)})."
+                        : "");
+            }
         }
         catch (Exception ex) { LStatus.Text = "ANR FG: " + ex.Message; }
         finally
@@ -313,9 +322,9 @@ public partial class MainWindow
         RefreshAnrUi(g, p);
         try
         {
-            LStatus.Text = "Removendo o ANR FG…";
-            await Task.Run(() => AnrInstaller.Uninstall(dir));
-            LStatus.Text = $"ANR FG removido de {dir}. Os arquivos originais foram restaurados.";
+            LStatus.Text = "Desativando o ANR FG (deixando o jogo puro)…";
+            await Task.Run(() => AnrInstaller.SetActive(dir, false));
+            LStatus.Text = $"ANR FG desativado em {dir}: jogo puro, sem nenhuma alteração. Seus ajustes ficaram guardados para reativar.";
         }
         catch (Exception ex) { LStatus.Text = "ANR FG: " + ex.Message; }
         finally
@@ -325,24 +334,42 @@ public partial class MainWindow
         }
     }
 
-    private void BtnAnrFgEnabled_Click(object sender, RoutedEventArgs e)
+    private async void BtnAnrFgEnabled_Click(object sender, RoutedEventArgs e)
     {
-        if (_anrBusy || _lg == null) return;
-        string? dir = CurrentGameDir(_lg);
+        if (_anrBusy || _lg == null || _lp == null) return;
+        var g = _lg;
+        var p = _lp;
+        string? dir = CurrentGameDir(g);
         if (dir == null) { LStatus.Text = "ANR FG: pasta do jogo não encontrada."; return; }
+
+        bool on = BtnAnrFgEnabled.IsChecked == true;
+        var ask = MessageBox.Show(this,
+            on
+                ? $"Reativar o ANR FG (com todos os seus ajustes) neste jogo?\n\n{dir}\n\nO jogo precisa estar fechado."
+                : $"Desativar o ANR FG e deixar o jogo 100% puro (sem dxgi.dll, sem OptiScaler.ini e sem pasta OptiScaler)?\n\n" +
+                  $"{dir}\n\nSeus ajustes ficam guardados no GuiTech e voltam ao reativar. O jogo precisa estar fechado.",
+            "Gui_Tech JOGOS · ANR FG", MessageBoxButton.YesNo, on ? MessageBoxImage.Question : MessageBoxImage.Warning);
+        if (ask != MessageBoxResult.Yes)
+        {
+            RefreshAnrUi(g, p);
+            return;
+        }
+
+        _anrBusy = true;
+        RefreshAnrUi(g, p);
         try
         {
-            bool on = BtnAnrFgEnabled.IsChecked == true;
-            OptiScalerConfig.SetEnabled(dir, on);
-            BtnAnrFgEnabled.Content = on ? "Frame Generation: Ligado" : "Frame Generation: Desligado";
-
-            // Mantém só o combo Enabled sincronizado (FGInput/FGOutput não são alterados).
-            if (LScFgEnabled != null)
-                SetCombo(LScFgEnabled, FgEnabledChoices, on ? "auto" : "false");
-
-            LStatus.Text = $"ANR FG: frame generation {(on ? "ligado" : "desligado")}. " +
-                "Feche completamente o jogo e abra de novo para valer.";
+            LStatus.Text = on ? "Reativando o ANR FG…" : "Desativando o ANR FG (jogo puro)…";
+            await Task.Run(() => AnrInstaller.SetActive(dir, on));
+            LStatus.Text = on
+                ? $"ANR FG reativado em {dir} com seus ajustes. Abra o jogo de novo para valer."
+                : $"ANR FG desativado em {dir}: jogo puro, sem nenhuma alteração. Seus ajustes ficaram guardados.";
         }
         catch (Exception ex) { LStatus.Text = "ANR FG: " + ex.Message; }
+        finally
+        {
+            _anrBusy = false;
+            RefreshAnrUi(g, p);
+        }
     }
 }

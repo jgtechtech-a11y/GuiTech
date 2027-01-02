@@ -291,6 +291,70 @@ public static class AnrInstaller
         Directory.Delete(opti, true);
     }
 
+    // ---------------------------------------------------------------- ativar / desativar (jogo puro)
+
+    /// <summary>Pasta no cache do GuiTech onde ficam os ajustes enquanto o ANR está desativado.</summary>
+    public static string SavedSettingsDirectory(string gameDir)
+    {
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Normalize(gameDir).ToLowerInvariant())))
+            .ToLowerInvariant()[..16];
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GuiTech", "anr", "saved", key);
+    }
+
+    /// <summary>True quando há ajustes salvos para reativar o ANR FG nesta pasta de jogo.</summary>
+    public static bool HasSavedSettings(string gameDir)
+        => File.Exists(Path.Combine(GuiTechTestIsolation.ResolveWritableDirectory(SavedSettingsDirectory(gameDir), "anr"), "OptiScaler.ini"));
+
+    /// <summary>
+    /// Desativa (false) = remove o proxy, o OptiScaler.ini e a pasta OptiScaler, deixando o jogo 100% puro,
+    /// mas guarda os ajustes (OptiScaler.ini, nr_fg.ini e proxy) no cache do GuiTech.
+    /// Reativa (true) = reinstala o pacote e restaura exatamente os ajustes salvos.
+    /// </summary>
+    public static void SetActive(string gameDir, bool active)
+    {
+        GuiTechTestIsolation.ThrowIfPersistentOperationBlocked(active ? "Ativar ANR FG" : "Desativar ANR FG");
+        string game = Normalize(gameDir);
+        string saved = GuiTechTestIsolation.ResolveWritableDirectory(SavedSettingsDirectory(game), "anr");
+        var info = Inspect(game);
+
+        if (active)
+        {
+            if (info.State == AnrInstallState.Installed) return;
+            string proxyFile = Path.Combine(saved, "proxy.txt");
+            string? proxy = File.Exists(proxyFile) ? File.ReadAllText(proxyFile).Trim() : null;
+            string optiSaved = Path.Combine(saved, "OptiScaler.ini");
+            string tuningSaved = Path.Combine(saved, "nr_fg.ini");
+
+            InstallFromEmbedded(game, proxy);
+
+            if (File.Exists(optiSaved))
+            {
+                string optiIni = Path.Combine(game, "OptiScaler.ini");
+                File.Copy(optiSaved, optiIni, true);
+                string recordPath = Path.Combine(game, "OptiScaler", RecordName);
+                var rec = TryReadRecord(recordPath);
+                if (rec != null)
+                {
+                    rec.Installed["OptiScaler.ini"] = Hash(optiIni);
+                    WriteRecord(recordPath, rec);
+                }
+            }
+            if (File.Exists(tuningSaved)) File.Copy(tuningSaved, TuningPath(game), true);
+        }
+        else
+        {
+            if (info.State != AnrInstallState.Installed) return;
+            Directory.CreateDirectory(saved);
+            string optiIni = Path.Combine(game, "OptiScaler.ini");
+            if (File.Exists(optiIni)) File.Copy(optiIni, Path.Combine(saved, "OptiScaler.ini"), true);
+            string tuning = TuningPath(game);
+            if (File.Exists(tuning)) File.Copy(tuning, Path.Combine(saved, "nr_fg.ini"), true);
+            var rec = TryReadRecord(Path.Combine(game, "OptiScaler", RecordName));
+            File.WriteAllText(Path.Combine(saved, "proxy.txt"), rec?.Proxy ?? "dxgi.dll", Encoding.ASCII);
+            Uninstall(game);
+        }
+    }
+
     // ---------------------------------------------------------------- ajustes do nr_fg.ini
 
     /// <summary>Valores aceitos para a chave path (ordem do comentário do pacote oficial).</summary>

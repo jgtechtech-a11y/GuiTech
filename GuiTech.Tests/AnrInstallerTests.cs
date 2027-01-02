@@ -224,6 +224,38 @@ public sealed class AnrInstallerTests : IDisposable
     }
 
     [Fact]
+    public void SetActive_desativa_deixa_jogo_puro_e_reativa_com_ajustes()
+    {
+        string jogo = Jogo(NewDir("s1"));
+        var pkg = Pacote();
+        AnrInstaller.Install(jogo, pkg);
+        File.WriteAllText(Path.Combine(jogo, "OptiScaler.ini"), "[FrameGen]\nEnabled=auto\nFGInput=upscaler\nFGOutput=dlssg\n");
+        string nrFg = AnrInstaller.TuningPath(jogo);
+        File.WriteAllText(nrFg, "; ANR FG\nmax_generated = 2\nscene_cut = 0\n");
+        File.WriteAllText(Path.Combine(jogo, "OptiScaler.log"), "log");
+
+        AnrInstaller.SetActive(jogo, false);
+
+        // Jogo puro: sem proxy, sem OptiScaler.ini, sem pasta OptiScaler, sem log; originais restaurados.
+        Assert.Equal("original-dxgi", File.ReadAllText(Path.Combine(jogo, "dxgi.dll")));
+        Assert.Equal("original-ini", File.ReadAllText(Path.Combine(jogo, "OptiScaler.ini")));
+        Assert.False(Directory.Exists(Path.Combine(jogo, "OptiScaler")));
+        Assert.False(File.Exists(Path.Combine(jogo, "OptiScaler.log")));
+        Assert.True(AnrInstaller.HasSavedSettings(jogo));
+        Assert.Equal(AnrInstallState.NotInstalled, AnrInstaller.Inspect(jogo).State);
+
+        AnrInstaller.SetActive(jogo, true);
+
+        Assert.Equal(AnrInstallState.Installed, AnrInstaller.Inspect(jogo).State);
+        Assert.Equal(AnrInstaller.PackageZipSha256, File.ReadAllText(Path.Combine(AnrInstaller.EnsurePackageExtracted(), "package.sha256")).Trim(), ignoreCase: true);
+        Assert.NotEqual("original-dxgi", File.ReadAllText(Path.Combine(jogo, "dxgi.dll")));
+        string iniFinal = File.ReadAllText(Path.Combine(jogo, "OptiScaler.ini"));
+        Assert.Contains("FGInput=upscaler", iniFinal);
+        Assert.Contains("max_generated = 2", File.ReadAllText(nrFg));
+        Assert.Equal("original-dxgi", File.ReadAllText(Path.Combine(jogo, "OptiScaler", "nr_fg_backup", "dxgi.dll")));
+    }
+
+    [Fact]
     public void Pacote_embutido_extrai_com_hash_correto()
     {
         string dir = AnrInstaller.EnsurePackageExtracted();
