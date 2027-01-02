@@ -331,6 +331,8 @@ public static class AnrInstaller
             {
                 string optiIni = Path.Combine(game, "OptiScaler.ini");
                 File.Copy(optiSaved, optiIni, true);
+                // Se a desativação anterior veio da versão antiga (Enabled=false), reativa de verdade.
+                OptiScalerConfig.SetEnabled(game, true);
                 string recordPath = Path.Combine(game, "OptiScaler", RecordName);
                 var rec = TryReadRecord(recordPath);
                 if (rec != null)

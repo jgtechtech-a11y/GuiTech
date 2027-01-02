@@ -256,6 +256,27 @@ public sealed class AnrInstallerTests : IDisposable
     }
 
     [Fact]
+    public void Reativar_depois_de_desativacao_antiga_com_Enabled_false_volta_com_Enabled_auto()
+    {
+        string jogo = Jogo(NewDir("s2"));
+        var pkg = Pacote();
+        AnrInstaller.Install(jogo, pkg);
+        string optiIni = Path.Combine(jogo, "OptiScaler.ini");
+        File.WriteAllText(optiIni, "[FrameGen]\nEnabled=false\nFGInput=upscaler\nFGOutput=dlssg\n");
+
+        AnrInstaller.SetActive(jogo, false);
+        Assert.Equal("original-dxgi", File.ReadAllText(Path.Combine(jogo, "dxgi.dll")));
+        Assert.False(Directory.Exists(Path.Combine(jogo, "OptiScaler")));
+
+        AnrInstaller.SetActive(jogo, true);
+
+        var opts = OptiScalerConfig.Read(jogo)!;
+        Assert.Equal("auto", opts.FrameGenEnabled);
+        Assert.Equal("upscaler", opts.FgInput);
+        Assert.Equal("dlssg", opts.FgOutput);
+    }
+
+    [Fact]
     public void Pacote_embutido_extrai_com_hash_correto()
     {
         string dir = AnrInstaller.EnsurePackageExtracted();
