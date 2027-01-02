@@ -192,6 +192,9 @@ public static class GameLauncher
                             return "OptiScaler de terceiros detectado; ANR FG não foi alterado.";
                         if (insp.State == AnrInstallState.Installed) return null;
                         if (insp.GameRunning) return "jogo já em execução; ANR FG não instalado.";
+                        // Se o usuário desativou o ANR FG pelo botão, não reinstalar automaticamente
+                        // ao clicar em Jogar (ele quer o jogo puro).
+                        if (AnrInstaller.HasSavedSettings(g.InstallDir)) return null;
                         var r = AnrInstaller.InstallFromEmbedded(g.InstallDir);
                         return $"ANR FG instalado (OptiScaler como {r.Proxy}).";
                     });
