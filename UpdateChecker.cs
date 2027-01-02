@@ -1,7 +1,10 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace GuiTech;
 
@@ -70,11 +73,29 @@ public static class UpdateChecker
                 catch { }
             }
 
-            var body = await Http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
-            using var doc = JsonDocument.Parse(body);
-            string tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
-            string url = doc.RootElement.GetProperty("html_url").GetString() ?? "";
-            string notes = doc.RootElement.GetProperty("body").GetString() ?? "";
+            // O feed Atom de releases fica em github.com (não em api.github.com), então não sofre o
+            // limite de 60 requisições/hora por IP da API pública — comum em IPs compartilhados/NAT.
+            // Mantemos a API como fallback.
+            (string Tag, string Url, string Notes)? latest = null;
+            try
+            {
+                latest = ParseAtom(await Http.GetStringAsync($"https://github.com/{Repo}/releases.atom"));
+            }
+            catch { }
+
+            if (latest == null)
+            {
+                var body = await Http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+                using var doc = JsonDocument.Parse(body);
+                latest = (
+                    doc.RootElement.GetProperty("tag_name").GetString() ?? "",
+                    doc.RootElement.GetProperty("html_url").GetString() ?? "",
+                    doc.RootElement.GetProperty("body").GetString() ?? "");
+            }
+
+            string tag = latest.Value.Tag;
+            string url = latest.Value.Url;
+            string notes = latest.Value.Notes;
             notes = notes.Length > 300 ? notes[..300] + "…" : notes;
 
             File.WriteAllText(cachePath, JsonSerializer.Serialize(new Cache
@@ -86,8 +107,37 @@ public static class UpdateChecker
         }
         catch
         {
-            return null; // sem internet, repo vazio ou API indisponível: silêncio
+            return null; // sem internet, repo vazio ou fontes indisponíveis: silêncio
         }
+    }
+
+    /// <summary>Lê a release mais recente do feed Atom público de releases do GitHub.</summary>
+    internal static (string Tag, string Url, string Notes)? ParseAtom(string xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return null;
+        var doc = XDocument.Parse(xml);
+        XNamespace atom = "http://www.w3.org/2005/Atom";
+        var entry = doc.Root?.Elements(atom + "entry").FirstOrDefault();
+        if (entry == null) return null;
+
+        string url = entry.Elements(atom + "link")
+            .FirstOrDefault(l => (string?)l.Attribute("rel") == "alternate")
+            ?.Attribute("href")?.Value ?? "";
+        string id = entry.Element(atom + "id")?.Value ?? "";
+        int slash = id.LastIndexOf('/');
+        string tag = slash >= 0 ? id[(slash + 1)..] : "";
+        if (string.IsNullOrWhiteSpace(tag))
+        {
+            string title = entry.Element(atom + "title")?.Value ?? "";
+            tag = Regex.Match(title, @"v\d+(\.\d+)+").Value;
+        }
+        if (!TryParseVersion(tag, out _)) return null;
+
+        string notes = entry.Element(atom + "content")?.Value ?? "";
+        notes = WebUtility.HtmlDecode(notes);
+        notes = Regex.Replace(notes, "<[^>]+>", " ");
+        notes = Regex.Replace(notes, @"\s+", " ").Trim();
+        return (tag, url, notes);
     }
 
     private static Info? ToInfo(string tag, string url, string notes)

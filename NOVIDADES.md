@@ -1,3 +1,12 @@
+## Novidades da v0.25.19.20 · Gui_Tech
+
+**Atualização automática corrigida em IPs compartilhados**
+- O verificador consultava apenas `api.github.com`, que limita a **60 requisições por hora por IP** — em redes compartilhadas (provedor, VPN, empresa) a API devolvia `403 rate limit exceeded` e o botão **Verificar atualização** dizia "Não consegui verificar agora" mesmo com internet.
+- Agora a verificação usa o feed público de releases (`github.com/.../releases.atom`, sem esse limite), mantendo a API como fallback. O download do Setup e do `SHA256SUMS.txt` já vinha de `github.com` e não era afetado.
+- 497 testes automáticos passando antes da publicação.
+
+---
+
 ## Novidades da v0.25.19.19 · Gui_Tech
 
 **FRAME GENERATION (ANR FG) embutido na aba Gui_Tech JOGOS**
